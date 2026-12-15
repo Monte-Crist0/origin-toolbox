@@ -413,24 +413,14 @@ public class MainActivity extends Activity {
         }
         ui.footnote(page, "Нажмите на значок, чтобы выбрать, что открывать.");
 
-        // Faster animations, hidden in developer options
+        // Animation speed, hidden in developer options
         ui.section(page, "Скорость");
         LinearLayout speed = ui.card(page, 0);
-        boolean spOn = SpeedUp.isOn(this);
-        VivoSwitch ssw = new VivoSwitch(ui, spOn);
-        ssw.setListener(on -> {
-            if (!Perms.canWriteSettings(this)) {
-                explainSpeedUp();
-                render();
-                return;
-            }
-            background(() -> SpeedUp.set(this, on));
-        });
+        float scale = SpeedUp.current(this);
         Ui.Row sr = ui.addRow(speed, ui.row(getDrawable(Res.drawable(this, "ic_speedup")), 36,
-                "Телефон быстрее", spOn ? "Анимации вдвое короче" : "Выключено",
-                ui.sub, ssw, false), v -> explainSpeedUpInfo());
-        if (!spOn) sr.icon.setAlpha(0.4f);
-        ui.footnote(page, "Анимации открытия приложений и переходов вдвое короче. Это настройка самого Android.");
+                "Скорость анимации", SpeedUp.describe(scale), ui.sub,
+                ui.value(SpeedUp.label(scale), ui.value), true), v -> chooseSpeed());
+        if (scale >= 0 && Math.abs(scale - 1f) < 0.01f) sr.icon.setAlpha(0.4f);
 
         // Ads blocked phone-wide through Private DNS
         ui.section(page, "Реклама");
@@ -603,14 +593,27 @@ public class MainActivity extends Activity {
                 });
     }
 
-    private void explainSpeedUpInfo() {
+    private void chooseSpeed() {
+        if (!Perms.canWriteSettings(this)) {
+            explainSpeedUp();
+            return;
+        }
+        String[] names = new String[SpeedUp.SCALES.length];
+        int checked = -1;
+        float now = SpeedUp.current(this);
+        for (int i = 0; i < names.length; i++) {
+            float sc = SpeedUp.SCALES[i];
+            names[i] = SpeedUp.label(sc) + (sc == 1f ? " – стандартная" : sc == 0.25f ? " – очень быстро"
+                    : sc == 2f ? " – медленно" : "");
+            if (Math.abs(sc - now) < 0.01f) checked = i;
+        }
         new AlertDialog.Builder(this)
-                .setTitle("Телефон быстрее")
-                .setMessage("Android показывает анимацию, когда открывается приложение, "
-                        + "переключаются окна или появляется меню. Toolbox ставит её скорость "
-                        + "0.5x – всё то же самое, только вдвое быстрее. Это обычная настройка "
-                        + "Android из режима разработчика, батарею она не тратит.")
-                .setPositiveButton("Понятно", null)
+                .setTitle("Скорость анимации")
+                .setSingleChoiceItems(names, checked, (d, which) -> {
+                    d.dismiss();
+                    background(() -> SpeedUp.set(this, SpeedUp.SCALES[which]));
+                })
+                .setNegativeButton("Отмена", null)
                 .show();
     }
 
@@ -628,10 +631,11 @@ public class MainActivity extends Activity {
                     });
             return;
         }
-        guide("Ускорьте анимации",
-                "Откроется режим разработчика. Пролистайте до раздела «Drawing» и поставьте 0.5x "
-                        + "в трёх пунктах: «Window animation scale», «Transition animation scale» "
-                        + "и «Animator duration scale».",
+        guide("Скорость анимации",
+                "Откроется режим разработчика. Пролистайте до раздела «Drawing» и поставьте "
+                        + "одинаковое значение в трёх пунктах: «Window animation scale», "
+                        + "«Transition animation scale» и «Animator duration scale». "
+                        + "Меньше – быстрее, 1x – стандартная.",
                 "Открыть", () -> {
                     if (!Setup.open(this, new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))) {
                         toast("Не удалось открыть режим разработчика");
