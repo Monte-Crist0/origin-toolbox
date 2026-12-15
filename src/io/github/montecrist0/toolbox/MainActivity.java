@@ -2,6 +2,7 @@ package io.github.montecrist0.toolbox;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.provider.Settings;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -412,6 +413,25 @@ public class MainActivity extends Activity {
         }
         ui.footnote(page, "Нажмите на значок, чтобы выбрать, что открывать.");
 
+        // Faster animations, hidden in developer options
+        ui.section(page, "Скорость");
+        LinearLayout speed = ui.card(page, 0);
+        boolean spOn = SpeedUp.isOn(this);
+        VivoSwitch ssw = new VivoSwitch(ui, spOn);
+        ssw.setListener(on -> {
+            if (!Perms.canWriteSettings(this)) {
+                explainSpeedUp();
+                render();
+                return;
+            }
+            background(() -> SpeedUp.set(this, on));
+        });
+        Ui.Row sr = ui.addRow(speed, ui.row(getDrawable(Res.drawable(this, "ic_speedup")), 36,
+                "Телефон быстрее", spOn ? "Анимации вдвое короче" : "Выключено",
+                ui.sub, ssw, false), v -> explainSpeedUpInfo());
+        if (!spOn) sr.icon.setAlpha(0.4f);
+        ui.footnote(page, "Анимации открытия приложений и переходов вдвое короче. Это настройка самого Android.");
+
         // Ads blocked phone-wide through Private DNS
         ui.section(page, "Реклама");
         LinearLayout ads = ui.card(page, 0);
@@ -580,6 +600,42 @@ public class MainActivity extends Activity {
                         + "«Use notification history». Потом историю можно открывать здесь.",
                 "Открыть", () -> {
                     if (!NotifHistory.open(this)) toast("Не удалось открыть экран истории");
+                });
+    }
+
+    private void explainSpeedUpInfo() {
+        new AlertDialog.Builder(this)
+                .setTitle("Телефон быстрее")
+                .setMessage("Android показывает анимацию, когда открывается приложение, "
+                        + "переключаются окна или появляется меню. Toolbox ставит её скорость "
+                        + "0.5x – всё то же самое, только вдвое быстрее. Это обычная настройка "
+                        + "Android из режима разработчика, батарею она не тратит.")
+                .setPositiveButton("Понятно", null)
+                .show();
+    }
+
+    /** Without WRITE_SECURE_SETTINGS: the same three switches in developer options. */
+    private void explainSpeedUp() {
+        if (!SpeedUp.developerMode(this)) {
+            guide("Сначала режим разработчика",
+                    "Откроется «About phone». Зайдите в «Version info» и нажмите 7 раз подряд "
+                            + "на «Software version» – включится режим разработчика. "
+                            + "Потом вернитесь сюда и нажмите переключатель ещё раз.",
+                    "Открыть", () -> {
+                        if (!Setup.open(this, new Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))) {
+                            toast("Не удалось открыть. Settings → About phone.");
+                        }
+                    });
+            return;
+        }
+        guide("Ускорьте анимации",
+                "Откроется режим разработчика. Пролистайте до раздела «Drawing» и поставьте 0.5x "
+                        + "в трёх пунктах: «Window animation scale», «Transition animation scale» "
+                        + "и «Animator duration scale».",
+                "Открыть", () -> {
+                    if (!Setup.open(this, new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))) {
+                        toast("Не удалось открыть режим разработчика");
+                    }
                 });
     }
 
