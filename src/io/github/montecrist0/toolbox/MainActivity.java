@@ -23,6 +23,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -51,7 +52,7 @@ public class MainActivity extends Activity {
     /** Set by the double-press notifications: "power_vivo" or "power_pick". */
     static final String EXTRA_FIX = "fix_what";
 
-    private enum Screen { HOME, SETUP, HISTORY, REPORT, APPS }
+    private enum Screen { HOME, SETUP, HISTORY, REPORT, APPS, SPEED }
 
 
     /** One worker thread, so checks run in the order they were asked for. */
@@ -245,6 +246,7 @@ public class MainActivity extends Activity {
             case HISTORY: renderHistory(); break;
             case REPORT: renderReport(); break;
             case APPS: renderApps(); break;
+            case SPEED: renderSpeed(); break;
             default: renderHome(); break;
         }
         layoutChrome();
@@ -313,6 +315,7 @@ public class MainActivity extends Activity {
             case HISTORY: return "История";
             case REPORT: return "Обновления системы";
             case APPS: return "Что открывать";
+            case SPEED: return "Скорость анимации";
             default: return "Origin Toolbox";
         }
     }
@@ -419,7 +422,7 @@ public class MainActivity extends Activity {
         float scale = SpeedUp.current(this);
         Ui.Row sr = ui.addRow(speed, ui.row(getDrawable(Res.drawable(this, "ic_speedup")), 36,
                 "Скорость анимации", SpeedUp.describe(scale), ui.sub,
-                ui.value(SpeedUp.label(scale), ui.value), true), v -> chooseSpeed());
+                ui.value(SpeedUp.label(scale), ui.value), true), v -> show(Screen.SPEED));
         if (scale >= 0 && Math.abs(scale - 1f) < 0.01f) sr.icon.setAlpha(0.4f);
 
         // Ads blocked phone-wide through Private DNS
@@ -593,28 +596,91 @@ public class MainActivity extends Activity {
                 });
     }
 
-    private void chooseSpeed() {
-        if (!Perms.canWriteSettings(this)) {
-            explainSpeedUp();
-            return;
-        }
-        String[] names = new String[SpeedUp.SCALES.length];
-        int checked = -1;
+    /** A Material icon from res/drawable, tinted. */
+    private ImageView materialIcon(String name, int color) {
+        ImageView iv = new ImageView(this);
+        iv.setImageDrawable(getDrawable(Res.drawable(this, name)));
+        iv.setImageTintList(android.content.res.ColorStateList.valueOf(color));
+        return iv;
+    }
+
+    /** Its own screen: big value, a slider that clicks from slow to fast, a live example. */
+    private void renderSpeed() {
+        boolean can = Perms.canWriteSettings(this);
         float now = SpeedUp.current(this);
-        for (int i = 0; i < names.length; i++) {
-            float sc = SpeedUp.SCALES[i];
-            names[i] = SpeedUp.label(sc) + (sc == 1f ? " – стандартная" : sc == 0.25f ? " – очень быстро"
-                    : sc == 2f ? " – медленно" : "");
-            if (Math.abs(sc - now) < 0.01f) checked = i;
+        int idx = SpeedUp.indexOf(now);
+        if (!can) {
+            LinearLayout how = ui.card(page, 0);
+            ui.addRow(how, accentRow("Как включить"), v -> explainSpeedUp());
+            ui.footnote(page, "Пока можно только посмотреть пример.");
         }
-        new AlertDialog.Builder(this)
-                .setTitle("Скорость анимации")
-                .setSingleChoiceItems(names, checked, (d, which) -> {
-                    d.dismiss();
-                    background(() -> SpeedUp.set(this, SpeedUp.SCALES[which]));
-                })
-                .setNegativeButton("Отмена", null)
-                .show();
+        LinearLayout top = ui.card(page, can ? 0 : 18);
+        top.setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(16));
+        // Value in the middle, reset in the top right corner (shown only when changed)
+        FrameLayout head = new FrameLayout(this);
+        LinearLayout values = ui.column();
+        TextView big = ui.medium(SpeedUp.label(now), 44, ui.heading);
+        big.setGravity(Gravity.CENTER);
+        values.addView(big, Ui.matchWrap(ui.dp(10)));
+        TextView word = ui.label(SpeedUp.word(now), 15, ui.sub, false);
+        word.setGravity(Gravity.CENTER);
+        values.addView(word, Ui.matchWrap(ui.dp(2)));
+        head.addView(values, new FrameLayout.LayoutParams(-1, -2));
+        ImageView reset = materialIcon("ic_restart", ui.sub);
+        reset.setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12));
+        reset.setBackground(ui.ripple(Ui.rounded(0, ui.dp(24))));
+        reset.setContentDescription("Вернуть стандартную");
+        reset.setVisibility(idx == 3 ? View.GONE : View.VISIBLE);
+        head.addView(reset, new FrameLayout.LayoutParams(ui.dp(48), ui.dp(48), Gravity.TOP | Gravity.END));
+        top.addView(head, Ui.matchWrap(0));
+        String[] labels = new String[SpeedUp.SPEEDS.length];
+        for (int i = 0; i < labels.length; i++) labels[i] = SpeedUp.label(SpeedUp.SPEEDS[i]);
+        SpeedSlider slider = new SpeedSlider(ui, labels, idx < 0 ? 3 : idx);
+        top.addView(slider, Ui.matchWrap(ui.dp(20)));
+        LinearLayout ends = ui.row();
+        ends.setPadding(ui.dp(10), 0, ui.dp(10), 0);
+        ends.addView(materialIcon("ic_walk", ui.sub), new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)));
+        ends.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        ends.addView(materialIcon("ic_run", ui.sub), new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)));
+        top.addView(ends, Ui.matchWrap(0));
+
+        ui.section(page, "Пример");
+        SpeedPreview preview = new SpeedPreview(ui);
+        page.addView(preview, Ui.matchWrap(0));
+        ui.footnote(page, "Нажмите на пример, чтобы повторить.");
+
+        TextView note = ui.footnote(page, "Действует сразу во всей системе.");
+
+        Runnable[] pick = new Runnable[1];
+        int[] chosen = {idx < 0 ? 3 : idx};
+        slider.listener = new SpeedSlider.Listener() {
+            @Override public void onMove(int i) {
+                float s = SpeedUp.SPEEDS[i];
+                big.setText(SpeedUp.label(s));
+                word.setText(SpeedUp.word(s));
+            }
+            @Override public void onPick(int i) {
+                chosen[0] = i;
+                pick[0].run();
+            }
+        };
+        pick[0] = () -> {
+            float s = SpeedUp.SPEEDS[chosen[0]];
+            big.setText(SpeedUp.label(s));
+            word.setText(SpeedUp.word(s));
+            slider.setIndex(chosen[0]);
+            preview.play(s);
+            if (Perms.canWriteSettings(this)) {
+                SpeedUp.set(this, s);
+                reset.setVisibility(chosen[0] == 3 ? View.GONE : View.VISIBLE);
+            }
+        };
+        reset.setOnClickListener(v -> {
+            chosen[0] = 3;
+            pick[0].run();
+        });
+        if (!can) note.setText("Это пример. Чтобы скорость поменялась во всей системе, нажмите «Как включить».");
+        preview.postDelayed(() -> preview.play(now > 0 ? now : 1), 350);
     }
 
     /** Without WRITE_SECURE_SETTINGS: the same three switches in developer options. */
