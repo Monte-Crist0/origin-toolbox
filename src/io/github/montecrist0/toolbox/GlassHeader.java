@@ -24,7 +24,7 @@ import android.widget.ScrollView;
 @SuppressLint("ViewConstructor")
 final class GlassHeader extends FrameLayout {
     /** The bottom strip where the glass fades out; the header's controls sit above it. */
-    static final int FADE_DP = 22;
+    static final int FADE_DP = 14;
 
     private final Ui ui;
     private final ScrollView scroll;

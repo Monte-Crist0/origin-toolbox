@@ -1,13 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- A toolbox (Material "home_repair_service") over the red Origin smile. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="5" android:strokeLineCap="round"
-        android:pathData="M51,33 A17,17 0 1,1 34,50" />
-    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="5" android:strokeLineCap="round"
-        android:pathData="M35.6,41.8 L35.7,41.6 M41.8,35.6 L42,35.5" />
-    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="6" android:strokeLineCap="round"
-        android:pathData="M63,63 L74,74" />
-    <path android:fillColor="#FFFFFFFF"
-        android:pathData="M51,42 C51.6,47 53,48.4 58,49 C53,49.6 51.6,51 51,56 C50.4,51 49,49.6 44,49 C49,48.4 50.4,47 51,42 Z" />
+    <group android:translateX="33" android:translateY="25" android:scaleX="1.75" android:scaleY="1.75">
+      <path android:pathData="M18,16h-2v-1H8v1H6v-1H2v5h20v-5h-4zM20,8h-3V6c0,-1.1 -0.9,-2 -2,-2H9c-1.1,0 -2,0.9 -2,2v2H4c-1.1,0 -2,0.9 -2,2v4h4v-2h2v2h8v-2h2v2h4v-4c0,-1.1 -0.9,-2 -2,-2zM15,8H9V6h6v2z" android:fillColor="#FFFFFFFF" />
+    </group>
+    <path android:pathData="M43,70 A11,11 0 0,0 65,70" android:strokeColor="#FFE5533F" android:strokeWidth="6" />
 </vector>

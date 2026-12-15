@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Rings: near black with rings of light, like the OriginOS 7 wallpaper. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z" android:fillColor="#FF120806" />
+    <path android:pathData="M18,74 a52,52 0 1,0 104,0 a52,52 0 1,0 -104,0" android:strokeWidth="2.5">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="linear" android:startX="18" android:startY="22" android:endX="122" android:endY="126">
+                <item android:offset="0" android:color="#FFFFD08A" />
+                <item android:offset="0.5" android:color="#FFE07A3C" />
+                <item android:offset="1" android:color="#007A2E18" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M12,80 a62,62 0 1,0 124,0 a62,62 0 1,0 -124,0" android:strokeWidth="1.5" android:strokeAlpha="0.6">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="linear" android:startX="18" android:startY="22" android:endX="122" android:endY="126">
+                <item android:offset="0" android:color="#FFFFD08A" />
+                <item android:offset="0.5" android:color="#FFE07A3C" />
+                <item android:offset="1" android:color="#007A2E18" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

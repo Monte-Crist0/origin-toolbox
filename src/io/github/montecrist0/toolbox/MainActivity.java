@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
     /** Set by the double-press notifications: "power_vivo" or "power_pick". */
     static final String EXTRA_FIX = "fix_what";
 
-    private enum Screen { HOME, SETUP, HISTORY, REPORT, APPS, SPEED }
+    private enum Screen { HOME, SETUP, HISTORY, REPORT, APPS, SPEED, CTS, POWER, ADS, NOTIF, ICON }
 
 
     /** One worker thread, so checks run in the order they were asked for. */
@@ -66,6 +66,9 @@ public class MainActivity extends Activity {
     private View back;
     private TextView headerTitle;
     private View bigTitle;
+    /** Home's large title, drawn over the header so it can shrink into it while scrolling. */
+    private TextView homeTitle;
+    private final long startedAt = SystemClock.elapsedRealtime();
     private int insetTop, insetBottom, insetIme;
     /** The app picker's floating search bar (vivo puts search in a glass pill at the bottom). */
     private FrameLayout searchBar;
@@ -114,6 +117,11 @@ public class MainActivity extends Activity {
         header = new GlassHeader(ui, scroll, page);
         buildHeader();
         root.addView(header, new FrameLayout.LayoutParams(-1, ui.dp(80)));
+        homeTitle = ui.label("Origin Toolbox", 33, ui.heading, true);
+        homeTitle.setPivotX(0);
+        homeTitle.setPivotY(0);
+        homeTitle.setAlpha(0);
+        root.addView(homeTitle, new FrameLayout.LayoutParams(-2, -2));
         buildSearch(root);
         setContentView(root);
 
@@ -211,7 +219,7 @@ public class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
         if (screen != Screen.HOME) {
-            show(Screen.HOME);
+            show(parentOf(screen));
         } else {
             super.onBackPressed();
         }
@@ -247,6 +255,11 @@ public class MainActivity extends Activity {
             case REPORT: renderReport(); break;
             case APPS: renderApps(); break;
             case SPEED: renderSpeed(); break;
+            case CTS: renderCts(); break;
+            case POWER: renderPower(); break;
+            case ADS: renderAds(); break;
+            case NOTIF: renderNotif(); break;
+            case ICON: renderIcons(); break;
             default: renderHome(); break;
         }
         layoutChrome();
@@ -265,7 +278,7 @@ public class MainActivity extends Activity {
         View chev = new View(this);
         chev.setBackground(ui.new Chevron(ui.heading, true));
         b.addView(chev, new FrameLayout.LayoutParams(-1, -1));
-        b.setOnClickListener(v -> show(Screen.HOME));
+        b.setOnClickListener(v -> show(parentOf(screen)));
         b.setContentDescription("Назад");
         if (Build.VERSION.SDK_INT >= 28 && !ui.dark) b.setElevation(ui.dp(1));
         back = b;
@@ -278,12 +291,12 @@ public class MainActivity extends Activity {
         bar.addView(headerTitle, new LinearLayout.LayoutParams(0, -2, 1));
         bar.setPadding(ui.dp(22), 0, ui.dp(22), 0);
         FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(-1, ui.dp(44), Gravity.BOTTOM);
-        p.bottomMargin = ui.dp(14 + GlassHeader.FADE_DP);
+        p.bottomMargin = ui.dp(6 + GlassHeader.FADE_DP);
         header.addView(bar, p);
     }
 
     private int headerHeight() {
-        return insetTop + ui.dp(72 + GlassHeader.FADE_DP);
+        return insetTop + ui.dp(56 + GlassHeader.FADE_DP);
     }
 
     private void layoutChrome() {
@@ -295,7 +308,8 @@ public class MainActivity extends Activity {
         boolean home = screen == Screen.HOME;
         back.setVisibility(home ? View.GONE : View.VISIBLE);
         headerTitle.setText(titleOf(screen));
-        int top = home ? insetTop + ui.dp(28) : headerHeight() - ui.dp(GlassHeader.FADE_DP - 4);
+        homeTitle.setVisibility(home ? View.VISIBLE : View.GONE);
+        int top = home ? insetTop + ui.dp(56) : headerHeight() - ui.dp(GlassHeader.FADE_DP - 4);
         boolean apps = screen == Screen.APPS;
         searchBar.setVisibility(apps ? View.VISIBLE : View.GONE);
         FrameLayout.LayoutParams sp = (FrameLayout.LayoutParams) searchBar.getLayoutParams();
@@ -309,6 +323,10 @@ public class MainActivity extends Activity {
         updateGlass();
     }
 
+    private static Screen parentOf(Screen s) {
+        return s == Screen.APPS ? Screen.POWER : Screen.HOME;
+    }
+
     private static String titleOf(Screen s) {
         switch (s) {
             case SETUP: return "Настройка";
@@ -316,6 +334,11 @@ public class MainActivity extends Activity {
             case REPORT: return "Обновления системы";
             case APPS: return "Что открывать";
             case SPEED: return "Скорость анимации";
+            case CTS: return "Circle to Search";
+            case POWER: return "Двойное нажатие";
+            case ADS: return "Без рекламы";
+            case NOTIF: return "История уведомлений";
+            case ICON: return "Значок приложения";
             default: return "Origin Toolbox";
         }
     }
@@ -325,13 +348,23 @@ public class MainActivity extends Activity {
         int y = scroll.getScrollY();
         if (back != null && back.getVisibility() == View.VISIBLE) back.invalidate();
         if (screen == Screen.HOME) {
-            float t = 0;
-            if (bigTitle != null) {
-                int under = bigTitle.getTop() + bigTitle.getHeight() - headerHeight() + ui.dp(GlassHeader.FADE_DP + 6);
-                t = (y - under) / (float) ui.dp(20);
+            // Large title: moves with the page and shrinks into the header, then stays there
+            headerTitle.setAlpha(0);
+            if (bigTitle != null && bigTitle.getHeight() > 0) {
+                float h = bigTitle.getHeight();
+                float cy0 = bigTitle.getTop() + h / 2f, cyT = insetTop + ui.dp(28);
+                float range = Math.max(1, cy0 - cyT);
+                float t = Math.max(0, Math.min(1, y / range));
+                float sc = 1 + (20f / 33f - 1) * t;
+                float x0 = bigTitle.getLeft(), x1 = ui.dp(22);
+                homeTitle.setScaleX(sc);
+                homeTitle.setScaleY(sc);
+                homeTitle.setTranslationX(x0 + (x1 - x0) * t);
+                homeTitle.setTranslationY(cy0 - Math.min(y, range) - h * sc / 2f);
+                homeTitle.setAlpha(1);
+            } else {
+                homeTitle.setAlpha(0);
             }
-            t = Math.max(0, Math.min(1, t));
-            headerTitle.setAlpha(t);
             header.setGlass(Math.min(1, y / (float) ui.dp(24)));
         } else {
             headerTitle.setAlpha(1);
@@ -342,28 +375,39 @@ public class MainActivity extends Activity {
     // ---- home ---------------------------------------------------------------------------
 
     private void renderHome() {
+        // Keeps the place; the visible large title is homeTitle, drawn over the header
         TextView title = ui.label("Origin Toolbox", 33, ui.heading, true);
+        title.setVisibility(View.INVISIBLE);
         page.addView(title);
         bigTitle = title;
 
         boolean canWrite = Perms.canWriteSettings(this);
         int left = Setup.remaining(this);
+        // Right after the app starts the system leaves the assistant setting empty for about a
+        // second; don't show a false problem then, look again a little later.
+        String in = AssistantGuard.interactor(this);
+        boolean settling = (in == null || in.isEmpty())
+                && SystemClock.elapsedRealtime() - startedAt < 6000;
+        if (settling) {
+            page.postDelayed(() -> { if (screen == Screen.HOME) render(); }, 1500);
+            if (!Setup.isDone(this, Setup.STEPS[2])) left--;
+        }
         String ctsProblem = left > 0 ? null : canWrite
                 ? (AssistantGuard.needsFix(this) ? "fix" : null)
                 : AssistantHint.problem(this);
+        if (settling) ctsProblem = null;
         PowerCamera.State power = PowerCamera.state(this);
         boolean attention = left > 0 || ctsProblem != null
                 || power == PowerCamera.State.VIVO_OFF || power == PowerCamera.State.NOT_CHOSEN;
 
-        long last = Setup.prefs(this).getLong("last_check", 0);
-        String status = attention ? "Нужно ваше внимание" : "Всё в порядке"
-                + (last > 0 ? " · проверено в " + new SimpleDateFormat("HH:mm", RU).format(new Date(last)) : "");
-        TextView st = ui.label(status, 15, attention ? ui.amber : ui.sub, false);
-        LinearLayout.LayoutParams sp = Ui.matchWrap(ui.dp(4));
-        sp.leftMargin = ui.dp(2);
-        page.addView(st, sp);
+        if (attention) {
+            TextView st = ui.label("Нужно ваше внимание", 15, ui.amber, false);
+            LinearLayout.LayoutParams sp = Ui.matchWrap(ui.dp(4));
+            sp.leftMargin = ui.dp(2);
+            page.addView(st, sp);
+        }
 
-        // Circle to Search
+        // One row per feature: state on the right, its own screen behind the chevron
         ui.section(page, "Главное");
         LinearLayout cts = ui.card(page, 0);
         if (left > 0) {
@@ -378,107 +422,34 @@ public class MainActivity extends Activity {
                 else explainReconnect();
             });
         } else {
-            ui.addRow(cts, ui.row(googleIcon(), 36, "Circle to Search",
-                    "Плитка в шторке или долгое нажатие на значок", ui.sub, null, false), null);
-            ui.addRow(cts, ui.row(null, 0, "Попробовать", null, 0, null, true), v -> {
-                String err = Cts.trigger(this);
-                if (err != null) toast(err);
-            });
+            feature(cts, googleIcon(), "Circle to Search", "Вкл", ui.value, true, Screen.CTS);
         }
 
-        // Double press of the power button
-        ui.section(page, "Кнопка питания");
-        LinearLayout pc = ui.card(page, 0);
-        String label = PowerCamera.targetLabel(this);
-        boolean camera = PowerCamera.target(this).isEmpty();
-        String sub;
-        int subColor = ui.sub;
+        ui.section(page, "Управление");
+        LinearLayout ctl = ui.card(page, 0);
+        String pv;
+        int pvColor = ui.value;
         switch (power) {
-            case OFF: sub = "Выключено"; break;
-            case VIVO_OFF: sub = "Выключено в настройках vivo"; subColor = ui.amber; break;
-            case NOT_CHOSEN: sub = "Нужно выбрать Origin Toolbox"; subColor = ui.amber; break;
-            default: sub = label + (camera ? " · без разблокировки" : " · после разблокировки");
+            case OFF: pv = "Выкл"; break;
+            case VIVO_OFF: case NOT_CHOSEN: pv = "Настроить"; pvColor = ui.amber; break;
+            default: pv = PowerCamera.targetLabel(this);
         }
-        VivoSwitch sw = new VivoSwitch(ui, power != PowerCamera.State.OFF);
-        sw.setListener(on -> background(() -> {
-            PowerCamera.setEnabled(this, on);
-            PowerCamera.State s = PowerCamera.state(this);
-            if (s == PowerCamera.State.VIVO_OFF) runOnUiThread(this::explainVivoSwitch);
-            else if (s == PowerCamera.State.NOT_CHOSEN) runOnUiThread(this::explainPicker);
-        }));
-        Ui.Row pr = ui.addRow(pc, ui.row(targetIcon(), 36, "Двойное нажатие", sub, subColor, sw, false),
-                v -> show(Screen.APPS));
-        if (power == PowerCamera.State.OFF) pr.icon.setAlpha(0.4f);
-        if (power == PowerCamera.State.VIVO_OFF) {
-            ui.addRow(pc, accentRow("Включить в настройках vivo"), v -> explainVivoSwitch());
-        } else if (power == PowerCamera.State.NOT_CHOSEN) {
-            ui.addRow(pc, accentRow("Выбрать Origin Toolbox"), v -> explainPicker());
-        }
-        ui.footnote(page, "Нажмите на значок, чтобы выбрать, что открывать.");
+        feature(ctl, targetIcon(), "Двойное нажатие", pv, pvColor, power != PowerCamera.State.OFF, Screen.POWER);
+        float speedNow = SpeedUp.current(this);
+        feature(ctl, getDrawable(Res.drawable(this, "ic_speedup")), "Скорость анимации",
+                SpeedUp.label(speedNow), ui.value, speedNow < 0 || Math.abs(speedNow - 1f) > 0.01f, Screen.SPEED);
 
-        // Animation speed, hidden in developer options
-        ui.section(page, "Скорость");
-        LinearLayout speed = ui.card(page, 0);
-        float scale = SpeedUp.current(this);
-        Ui.Row sr = ui.addRow(speed, ui.row(getDrawable(Res.drawable(this, "ic_speedup")), 36,
-                "Скорость анимации", SpeedUp.describe(scale), ui.sub,
-                ui.value(SpeedUp.label(scale), ui.value), true), v -> show(Screen.SPEED));
-        if (scale >= 0 && Math.abs(scale - 1f) < 0.01f) sr.icon.setAlpha(0.4f);
-
-        // Ads blocked phone-wide through Private DNS
-        ui.section(page, "Реклама");
-        LinearLayout ads = ui.card(page, 0);
+        ui.section(page, "Реклама и уведомления");
+        LinearLayout quiet = ui.card(page, 0);
         boolean adOn = AdBlock.wanted(this), adPaused = AdBlock.paused(this);
-        VivoSwitch asw = new VivoSwitch(ui, adOn);
-        asw.setListener(on -> {
-            if (!AdBlock.canSwitch(this)) {
-                explainAdBlockManual();
-                render();
-                return;
-            }
-            background(() -> {
-                AdBlock.set(this, on);
-                if (on && !AdBlock.works(this, 15_000)) {
-                    AdBlock.set(this, false);
-                    runOnUiThread(() -> toast("Сервер блокировки не отвечает, настройка возвращена"));
-                }
-            });
-        });
-        Ui.Row ar = ui.addRow(ads, ui.row(getDrawable(Res.drawable(this, "ic_adblock")), 36, "Без рекламы",
-                adPaused ? "На паузе: эта сеть её не пропускает" : adOn ? "Рекламу в играх и приложениях не загружает" : "Выключено",
-                adPaused ? ui.amber : ui.sub, asw, false),
-                v -> explainAdBlock());
-        if (!adOn) ar.icon.setAlpha(0.4f);
-        ui.footnote(page, "Приложения остаются в сети, поэтому ошибки «нет интернета» не будет. "
-                + "Реклама за награду тоже пропадёт. Есть плитка «Без рекламы» для шторки.");
-
-        // Android's own notification history, hidden by vivo
-        ui.section(page, "Уведомления");
-        LinearLayout nh = ui.card(page, 0);
+        feature(quiet, getDrawable(Res.drawable(this, "ic_adblock")), "Без рекламы",
+                adPaused ? "Пауза" : adOn ? "Вкл" : "Выкл", adPaused ? ui.amber : ui.value, adOn, Screen.ADS);
         boolean nhOn = NotifHistory.isOn(this);
-        VivoSwitch nsw = new VivoSwitch(ui, nhOn);
-        nsw.setListener(on -> {
-            if (!Perms.canWriteSettings(this)) {
-                explainNotifHistory();
-                render();
-                return;
-            }
-            background(() -> NotifHistory.set(this, on));
-        });
-        Ui.Row nr = ui.addRow(nh, ui.row(getDrawable(Res.drawable(this, "ic_notif_history")), 36,
-                "История уведомлений", nhOn ? "Всё, что пришло за последние 24 часа" : "Выключено",
-                ui.sub, nsw, false), v -> {
-                    if (NotifHistory.isOn(this)) {
-                        if (!NotifHistory.open(this)) toast("Не удалось открыть историю");
-                    } else {
-                        explainNotifHistory();
-                    }
-                });
-        if (!nhOn) nr.icon.setAlpha(0.4f);
-        ui.footnote(page, "Нажмите на значок, чтобы открыть историю. Там видно и смахнутые уведомления.");
+        feature(quiet, getDrawable(Res.drawable(this, "ic_notif_history")), "История уведомлений",
+                nhOn ? "Вкл" : "Выкл", ui.value, nhOn, Screen.NOTIF);
 
         // Secondary
-        ui.section(page, "Ещё");
+        ui.section(page, "Система");
         LinearLayout more = ui.card(page, 0);
         SettingsWatch.Report rep = SettingsWatch.loadReport(this);
         String upd;
@@ -487,6 +458,8 @@ public class MainActivity extends Activity {
         } else {
             upd = new SimpleDateFormat("d MMM", RU).format(new Date(rep.time)).replace(".", "");
         }
+        ui.addRow(more, ui.row(null, 0, "Значок приложения", null, 0,
+                ui.value(AppIcons.name(AppIcons.current(this)), ui.value), true), v -> show(Screen.ICON));
         ui.addRow(more, ui.row(null, 0, "Обновления системы", null, 0, ui.value(upd, ui.value), true),
                 v -> show(Screen.REPORT));
         ui.addRow(more, ui.row(null, 0, "История", null, 0, null, true), v -> show(Screen.HISTORY));
@@ -497,6 +470,172 @@ public class MainActivity extends Activity {
         TextView ver = ui.label("Origin Toolbox " + version(), 13, ui.section, false);
         ver.setGravity(Gravity.CENTER);
         page.addView(ver, Ui.matchWrap(ui.dp(28)));
+        android.text.SpannableString by = new android.text.SpannableString("Developed by @monte_md");
+        by.setSpan(new android.text.style.ForegroundColorSpan(ui.accent), 13, by.length(), 0);
+        TextView dev = ui.label("", 13, ui.section, false);
+        dev.setText(by);
+        dev.setGravity(Gravity.CENTER);
+        dev.setPadding(0, ui.dp(6), 0, ui.dp(6));
+        dev.setBackground(ui.ripple(null));
+        dev.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://t.me/monte_md")));
+            } catch (Exception e) {
+                toast("Telegram: @monte_md");
+            }
+        });
+        LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(-2, -2);
+        dp.gravity = Gravity.CENTER_HORIZONTAL;
+        dp.topMargin = ui.dp(2);
+        page.addView(dev, dp);
+    }
+
+    /** A home row: icon, title, state on the right, chevron to the feature's own screen. */
+    private void feature(LinearLayout card, Drawable icon, String title, String state, int stateColor,
+                         boolean on, Screen to) {
+        Ui.Row r = ui.addRow(card, ui.row(icon, 36, title, null, 0, ui.value(state, stateColor), true),
+                v -> show(to));
+        if (!on && r.icon != null) r.icon.setAlpha(0.4f);
+    }
+
+    /** The master switch at the top of a feature screen; the whole row toggles it, as in vivo Settings. */
+    private Ui.Row masterSwitch(LinearLayout card, String title, String sub, int subColor,
+                                boolean on, VivoSwitch.Listener l) {
+        VivoSwitch sw = new VivoSwitch(ui, on);
+        sw.setListener(l);
+        return ui.addRow(card, ui.row(null, 0, title, sub, subColor, sw, false), v -> sw.performClick());
+    }
+
+    // ---- feature screens --------------------------------------------------------------------
+
+    private void renderCts() {
+        LinearLayout c = ui.card(page, 0);
+        ui.addRow(c, accentRow("Попробовать"), v -> {
+            String err = Cts.trigger(this);
+            if (err != null) toast(err);
+        });
+        ui.footnote(page, "Обведите что угодно на экране – Google найдёт это. Запуск плиткой "
+                + "в шторке или долгим нажатием на значок Origin Toolbox.");
+    }
+
+    private void renderPower() {
+        PowerCamera.State power = PowerCamera.state(this);
+        LinearLayout c = ui.card(page, 0);
+        String sub = null;
+        int subColor = ui.sub;
+        if (power == PowerCamera.State.VIVO_OFF) { sub = "Выключено в настройках vivo"; subColor = ui.amber; }
+        if (power == PowerCamera.State.NOT_CHOSEN) { sub = "Нужно выбрать Origin Toolbox"; subColor = ui.amber; }
+        masterSwitch(c, "Двойное нажатие", sub, subColor, power != PowerCamera.State.OFF,
+                on -> background(() -> {
+                    PowerCamera.setEnabled(this, on);
+                    PowerCamera.State s = PowerCamera.state(this);
+                    if (s == PowerCamera.State.VIVO_OFF) runOnUiThread(this::explainVivoSwitch);
+                    else if (s == PowerCamera.State.NOT_CHOSEN) runOnUiThread(this::explainPicker);
+                }));
+        if (power == PowerCamera.State.VIVO_OFF) {
+            ui.addRow(c, accentRow("Включить в настройках vivo"), v -> explainVivoSwitch());
+        } else if (power == PowerCamera.State.NOT_CHOSEN) {
+            ui.addRow(c, accentRow("Выбрать Origin Toolbox"), v -> explainPicker());
+        }
+        ui.footnote(page, "Дважды нажмите кнопку питания – откроется то, что вы выбрали.");
+
+        ui.section(page, "Что открывать");
+        LinearLayout t = ui.card(page, 0);
+        boolean camera = PowerCamera.target(this).isEmpty();
+        ui.addRow(t, ui.row(targetIcon(), 36, PowerCamera.targetLabel(this),
+                camera ? "Без разблокировки" : "После разблокировки", ui.sub, null, true),
+                v -> show(Screen.APPS));
+    }
+
+    private void renderAds() {
+        boolean on = AdBlock.wanted(this), paused = AdBlock.paused(this);
+        LinearLayout c = ui.card(page, 0);
+        masterSwitch(c, "Без рекламы", paused ? "На паузе: эта сеть её не пропускает" : null, ui.amber, on,
+                v -> {
+                    if (!AdBlock.canSwitch(this)) {
+                        explainAdBlockManual();
+                        render();
+                        return;
+                    }
+                    background(() -> {
+                        AdBlock.set(this, v);
+                        if (v && !AdBlock.works(this, 15_000)) {
+                            AdBlock.set(this, false);
+                            runOnUiThread(() -> toast("Сервер блокировки не отвечает, настройка возвращена"));
+                        }
+                    });
+                });
+        ui.footnote(page, "Реклама в играх и приложениях не загружается, а сами приложения "
+                + "остаются в сети. Реклама за награду тоже пропадёт.");
+        ui.footnote(page, "Работает через «Частный DNS» (AdGuard DNS). Рекламу, которую YouTube "
+                + "и Instagram показывают со своих серверов, не убирает.");
+        ui.footnote(page, "Есть плитка «Без рекламы» для шторки.");
+    }
+
+    /** Telegram-style icon picker: a grid of the looks, the chosen one ringed. */
+    private void renderIcons() {
+        String now = AppIcons.current(this);
+        LinearLayout c = ui.card(page, 0);
+        c.setPadding(ui.dp(8), ui.dp(16), ui.dp(8), ui.dp(12));
+        LinearLayout line = null;
+        for (int i = 0; i < AppIcons.IDS.length; i++) {
+            if (i % 3 == 0) {
+                line = ui.row();
+                line.setGravity(Gravity.TOP);
+                c.addView(line, Ui.matchWrap(i == 0 ? 0 : ui.dp(14)));
+            }
+            String id = AppIcons.IDS[i];
+            boolean on = id.equals(now);
+            LinearLayout cell = ui.column();
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            cell.setPadding(0, ui.dp(6), 0, ui.dp(6));
+            cell.setBackground(ui.ripple(Ui.rounded(0, ui.dp(18))));
+            FrameLayout frame = new FrameLayout(this);
+            if (on) {
+                android.graphics.drawable.GradientDrawable ring = Ui.rounded(0, ui.dp(24));
+                ring.setStroke(ui.dp(2.5f), ui.accent);
+                frame.setBackground(ring);
+            }
+            frame.setPadding(ui.dp(5), ui.dp(5), ui.dp(5), ui.dp(5));
+            ImageView iv = new ImageView(this);
+            iv.setImageDrawable(new Ui.AppIcon(AppIcons.icon(this, id)));
+            frame.addView(iv, new FrameLayout.LayoutParams(ui.dp(62), ui.dp(62)));
+            cell.addView(frame, new LinearLayout.LayoutParams(ui.dp(72), ui.dp(72)));
+            TextView name = ui.label(AppIcons.NAMES[i], 13, on ? ui.accent : ui.sub, false);
+            name.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams np = Ui.matchWrap(ui.dp(6));
+            cell.addView(name, np);
+            cell.setOnClickListener(v -> {
+                if (id.equals(AppIcons.current(this))) return;
+                AppIcons.set(this, id);
+                render();
+                toast("Значок сменится через несколько секунд");
+            });
+            line.addView(cell, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        // keep the last row's cells the same width as the others
+        while (line != null && line.getChildCount() < 3) line.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        ui.footnote(page, "Лаунчер может переставить значок на рабочем столе.");
+    }
+
+    private void renderNotif() {
+        boolean on = NotifHistory.isOn(this);
+        LinearLayout c = ui.card(page, 0);
+        masterSwitch(c, "История уведомлений", null, 0, on, v -> {
+            if (!Perms.canWriteSettings(this)) {
+                explainNotifHistory();
+                render();
+                return;
+            }
+            background(() -> NotifHistory.set(this, v));
+        });
+        if (on) {
+            ui.addRow(c, accentRow("Открыть историю"), v -> {
+                if (!NotifHistory.open(this)) toast("Не удалось открыть историю");
+            });
+        }
+        ui.footnote(page, "Android хранит уведомления за последние 24 часа, даже смахнутые. "
+                + "Origin Toolbox их не читает.");
     }
 
     private Ui.Row accentRow(String title) {
@@ -564,19 +703,6 @@ public class MainActivity extends Activity {
                 });
     }
 
-    private void explainAdBlock() {
-        new AlertDialog.Builder(this)
-                .setTitle("Без рекламы")
-                .setMessage("Телефон узнаёт адреса сайтов через «Частный DNS». Когда блокировка "
-                        + "включена, им занимается " + AdBlock.HOST + " (AdGuard): адреса рекламных "
-                        + "сетей он не выдаёт, и реклама просто не загружается. Остальной интернет "
-                        + "работает как обычно.\n\nНе убирает рекламу, которую показывают сами "
-                        + "сервисы со своих серверов, например в YouTube и Instagram. Если "
-                        + "приложение перестало работать, выключите и проверьте ещё раз.")
-                .setPositiveButton("Понятно", null)
-                .show();
-    }
-
     /** Without WRITE_SECURE_SETTINGS: the same thing by hand in vivo's settings. */
     private void explainAdBlockManual() {
         guide("Включите вручную",
@@ -639,17 +765,15 @@ public class MainActivity extends Activity {
         top.addView(slider, Ui.matchWrap(ui.dp(20)));
         LinearLayout ends = ui.row();
         ends.setPadding(ui.dp(10), 0, ui.dp(10), 0);
-        ends.addView(materialIcon("ic_walk", ui.sub), new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)));
+        ends.addView(materialIcon("ic_slow", ui.sub), new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)));
         ends.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        ends.addView(materialIcon("ic_run", ui.sub), new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)));
+        ends.addView(materialIcon("ic_fast", ui.sub), new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)));
         top.addView(ends, Ui.matchWrap(0));
 
         ui.section(page, "Пример");
         SpeedPreview preview = new SpeedPreview(ui);
         page.addView(preview, Ui.matchWrap(0));
-        ui.footnote(page, "Нажмите на пример, чтобы повторить.");
 
-        TextView note = ui.footnote(page, "Действует сразу во всей системе.");
 
         Runnable[] pick = new Runnable[1];
         int[] chosen = {idx < 0 ? 3 : idx};
@@ -679,7 +803,6 @@ public class MainActivity extends Activity {
             chosen[0] = 3;
             pick[0].run();
         });
-        if (!can) note.setText("Это пример. Чтобы скорость поменялась во всей системе, нажмите «Как включить».");
         preview.postDelayed(() -> preview.play(now > 0 ? now : 1), 350);
     }
 

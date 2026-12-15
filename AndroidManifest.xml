@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.montecrist0.toolbox"
-    android:versionCode="22"
-    android:versionName="3.6">
+    android:versionCode="29"
+    android:versionName="4.0">
 
     <!-- Optional, granted once over adb; enables full auto-repair:
          pm grant io.github.montecrist0.toolbox android.permission.WRITE_SECURE_SETTINGS
@@ -51,15 +51,90 @@
 
         <activity
             android:name=".MainActivity"
+            android:label="Toolbox"
             android:exported="true"
             android:launchMode="singleTop"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Home screen icons, one per look; only one is enabled at a time (AppIcons). -->
+        <activity-alias
+            android:name=".IconD"
+            android:targetActivity=".MainActivity"
+            android:label="Toolbox"
+            android:icon="@mipmap/ic_launcher_d"
+            android:enabled="false"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
-        </activity>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconG"
+            android:targetActivity=".MainActivity"
+            android:label="Toolbox"
+            android:icon="@mipmap/ic_launcher_g"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias
+            android:name=".IconH"
+            android:targetActivity=".MainActivity"
+            android:label="Toolbox"
+            android:icon="@mipmap/ic_launcher_h"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias
+            android:name=".IconJ"
+            android:targetActivity=".MainActivity"
+            android:label="Toolbox"
+            android:icon="@mipmap/ic_launcher_j"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias
+            android:name=".IconK"
+            android:targetActivity=".MainActivity"
+            android:label="Toolbox"
+            android:icon="@mipmap/ic_launcher_k"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias
+            android:name=".IconL"
+            android:targetActivity=".MainActivity"
+            android:label="Toolbox"
+            android:icon="@mipmap/ic_launcher_l"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
 
         <!-- Invisible: opens Circle to Search and closes. Used by the tile and the icon shortcut. -->
         <activity
