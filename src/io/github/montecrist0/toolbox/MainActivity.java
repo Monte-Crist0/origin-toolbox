@@ -52,11 +52,6 @@ public class MainActivity extends Activity {
 
     private enum Screen { HOME, SETUP, HISTORY, REPORT, APPS }
 
-    /**
-     * Saved messages (MessagesActivity, MsgListener, MediaSaver) are parked: the code stays, the
-     * home block is hidden and collecting is kept off. Set to true to bring it back.
-     */
-    static final boolean MESSAGES = false;
 
     /** One worker thread, so checks run in the order they were asked for. */
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
@@ -162,11 +157,6 @@ public class MainActivity extends Activity {
         boolean hintUpdate = intent.getBooleanExtra("hint_update", false);
         boolean picker = intent.getBooleanExtra(EXTRA_OPEN_PICKER, false);
         String fixWhat = intent.getStringExtra(EXTRA_FIX);
-        String msgTest = intent.getStringExtra("msg_test"); // --es msg_test post|delete|edit|placeholder|off
-        if (msgTest != null) {
-            intent.removeExtra("msg_test");
-            startActivity(new Intent(this, MessagesActivity.class).putExtra("test", msgTest));
-        }
         String tileMode = intent.getStringExtra("tile_mode");
         if (tileMode != null) {
             intent.removeExtra("tile_mode");
@@ -204,8 +194,6 @@ public class MainActivity extends Activity {
         // Take a settings snapshot right away, so an update is noticed even before the
         // first hourly check.
         background(() -> {
-            if (MESSAGES) MsgListener.rebind(this);
-            else if (MsgListener.on(this)) MsgListener.setOn(this, false); // parked: don't collect unseen
             PowerCamera.check(this, "проверка");
             SettingsWatch.check(this, false);
             Setup.prefs(this).edit().putLong("last_check", System.currentTimeMillis()).apply();
@@ -450,9 +438,6 @@ public class MainActivity extends Activity {
         ui.footnote(page, "Приложения остаются в сети, поэтому ошибки «нет интернета» не будет. "
                 + "Реклама за награду тоже пропадёт. Есть плитка «Без рекламы» для шторки.");
 
-        // Messages kept from messenger notifications (parked, see MESSAGES)
-        if (MESSAGES) renderMessagesRow();
-
         // Secondary
         ui.section(page, "Ещё");
         LinearLayout more = ui.card(page, 0);
@@ -473,28 +458,6 @@ public class MainActivity extends Activity {
         TextView ver = ui.label("Origin Toolbox " + version(), 13, ui.section, false);
         ver.setGravity(Gravity.CENTER);
         page.addView(ver, Ui.matchWrap(ui.dp(28)));
-    }
-
-    private void renderMessagesRow() {
-        ui.section(page, "Сообщения");
-        LinearLayout msgs = ui.card(page, 0);
-        boolean msgOn = MsgListener.on(this), msgAccess = MsgListener.enabled(this);
-        VivoSwitch msw = new VivoSwitch(ui, msgOn && msgAccess);
-        msw.setListener(on -> {
-            if (on && !MsgListener.enabled(this)) {
-                MsgStore.prefs(this).edit().putBoolean("on", true).apply();
-                startActivity(new Intent(this, MessagesActivity.class)); // shows how to allow access
-                return;
-            }
-            background(() -> MsgListener.setOn(this, on));
-        });
-        String msub = !msgOn ? "Выключено" : !msgAccess ? "Нужен доступ к уведомлениям"
-                : "Останутся, даже если их удалят";
-        Ui.Row mr = ui.addRow(msgs, ui.row(getDrawable(Res.drawable(this, "ic_messages")), 36,
-                "Сохранённые сообщения", msub, msgOn && !msgAccess ? ui.amber : ui.sub, msw, false),
-                v -> startActivity(new Intent(this, MessagesActivity.class)));
-        if (!(msgOn && msgAccess)) mr.icon.setAlpha(0.4f);
-        ui.footnote(page, "Нажмите на значок, чтобы открыть сохранённые чаты.");
     }
 
     private Ui.Row accentRow(String title) {
@@ -569,7 +532,7 @@ public class MainActivity extends Activity {
                         + "включена, им занимается " + AdBlock.HOST + " (AdGuard): адреса рекламных "
                         + "сетей он не выдаёт, и реклама просто не загружается. Остальной интернет "
                         + "работает как обычно.\n\nНе убирает рекламу, которую показывают сами "
-                        + "сервисы со своих серверов, например в YouTube и Instagram. Если какое-то "
+                        + "сервисы со своих серверов, например в YouTube и Instagram. Если "
                         + "приложение перестало работать, выключите и проверьте ещё раз.")
                 .setPositiveButton("Понятно", null)
                 .show();

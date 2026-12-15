@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.montecrist0.toolbox"
-    android:versionCode="16"
-    android:versionName="3.0">
+    android:versionCode="17"
+    android:versionName="3.1">
 
     <!-- Optional, granted once over adb; enables full auto-repair:
          pm grant io.github.montecrist0.toolbox android.permission.WRITE_SECURE_SETTINGS
@@ -17,15 +17,10 @@
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
     <!-- Hint mode: keeps the app awake while the user is in the assistant picker. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <!-- Messages: copies of the photos and voice messages messengers save in shared storage.
-         Granted by the user in Settings ("All files access"); optional. -->
-    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
     <!-- Lets setup see whether the Google app is installed (package visibility, Android 11+). -->
     <queries>
         <package android:name="com.google.android.googlequicksearchbox" />
-        <!-- Passkey guard: checks that Google's passkey service is installed. -->
-        <package android:name="com.google.android.gms" />
         <!-- Power-button camera: opens the camera, and checks who gets vivo's double press. -->
         <package android:name="com.android.camera" />
         <package android:name="com.vivo.wallet" />
@@ -46,21 +41,6 @@
         <intent>
             <action android:name="vivo.intent.action.NFC_BUS_SWINGSPLASH" />
         </intent>
-        <!-- Messages: icons of the messengers whose chats are kept. -->
-        <package android:name="com.whatsapp" />
-        <package android:name="com.whatsapp.w4b" />
-        <package android:name="org.telegram.messenger" />
-        <package android:name="org.telegram.messenger.web" />
-        <package android:name="com.radolyn.ayugram" />
-        <package android:name="org.thunderdog.challegram" />
-        <package android:name="com.viber.voip" />
-        <package android:name="com.instagram.android" />
-        <package android:name="com.facebook.orca" />
-        <package android:name="org.thoughtcrime.securesms" />
-        <package android:name="com.skype.raider" />
-        <package android:name="com.discord" />
-        <package android:name="com.snapchat.android" />
-        <package android:name="jp.naver.line.android" />
     </queries>
 
     <application
@@ -139,30 +119,6 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
-
-        <activity
-            android:name=".MessagesActivity"
-            android:launchMode="singleTop"
-            android:exported="false"
-            android:label="Сообщения"
-            android:windowSoftInputMode="adjustResize" />
-
-        <!-- Keeps messenger messages from notifications (see MsgListener). -->
-        <service
-            android:name=".MsgListener"
-            android:label="Сохранение сообщений"
-            android:exported="true"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
-
-        <provider
-            android:name=".FilesProvider"
-            android:authorities="io.github.montecrist0.toolbox.files"
-            android:exported="false"
-            android:grantUriPermissions="true" />
 
         <service
             android:name=".PickerWatch"

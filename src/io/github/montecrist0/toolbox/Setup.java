@@ -39,7 +39,7 @@ final class Setup {
 
     static final Step[] STEPS = {
         new Step("notify", Kind.AUTO, false, "Уведомления",
-                "Чтобы сообщить, если обновление системы что-то собьёт.",
+                "Чтобы сообщить, если обновление системы собьёт настройки.",
                 null, "Разрешить"),
         new Step("google", Kind.AUTO, false, "Приложение Google",
                 "Circle to Search работает внутри приложения Google.",

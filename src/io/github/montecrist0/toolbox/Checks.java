@@ -27,16 +27,6 @@ final class Checks {
             History.add(c, reason + ": кнопка питания: ошибка " + e);
         }
         SettingsWatch.check(c, false);
-        if (MsgListener.active(c)) {
-            try {
-                // vivo sometimes unbinds listeners after an update or a kill; ask for it back.
-                MsgListener.rebind(c);
-                MediaSaver.scanAll(c);
-                MsgStore.get(c).tidy();
-            } catch (Exception e) {
-                History.add(c, reason + ": сообщения: ошибка " + e);
-            }
-        }
         Setup.prefs(c).edit().putLong("last_check", System.currentTimeMillis()).apply();
     }
 

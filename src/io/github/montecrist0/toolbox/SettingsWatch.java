@@ -110,7 +110,6 @@ final class SettingsWatch {
                 for (Map.Entry<String, String> e : before.entrySet()) {
                     String key = e.getKey();
                     if (isNoisy(noise, key) || AssistantGuard.owns(key)
-                            || PasskeyGuard.owns(key)
                             || PowerCamera.owns(key)) continue;
                     String after = now.containsKey(key) ? now.get(key) : MISSING;
                     if (!e.getValue().equals(after)) {
