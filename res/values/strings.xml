@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Origin Toolbox</string>
+    <string name="cts_short">Circle to Search</string>
+    <string name="power_camera">Кнопка питания (Origin Toolbox)</string>
+    <string name="cts_long">Открыть Circle to Search</string>
+</resources>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Settings-style tile: a shield on red. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#FFF0524A" android:pathData="M0,0h48v48h-48z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M24,10l12,4.5v8.6c0,7.6 -5.1,13.6 -12,15.9c-6.9,-2.3 -12,-8.3 -12,-15.9v-8.6z" />
+    <path android:strokeColor="#FFF0524A" android:strokeWidth="3" android:strokeLineCap="round"
+        android:pathData="M18.5,20.5l11,11 M29.5,20.5l-11,11" />
+</vector>

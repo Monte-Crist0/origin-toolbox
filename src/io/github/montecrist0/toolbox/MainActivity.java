@@ -1,0 +1,909 @@
+package io.github.montecrist0.toolbox;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.text.Collator;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Date;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * The only screen of the app, in the style of vivo Settings: a big title, grouped cards of rows,
+ * and a frosted header that the page scrolls under. Sub-pages (setup, history, update report,
+ * app picker) are drawn into the same window.
+ */
+public class MainActivity extends Activity {
+    /** Set by the hint notification's button: open the assistant picker right away. */
+    static final String EXTRA_OPEN_PICKER = "open_picker";
+    /** Set by the double-press notifications: "power_vivo" or "power_pick". */
+    static final String EXTRA_FIX = "fix_what";
+
+    private enum Screen { HOME, SETUP, HISTORY, REPORT, APPS }
+
+    /**
+     * Saved messages (MessagesActivity, MsgListener, MediaSaver) are parked: the code stays, the
+     * home block is hidden and collecting is kept off. Set to true to bring it back.
+     */
+    static final boolean MESSAGES = false;
+
+    /** One worker thread, so checks run in the order they were asked for. */
+    private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
+    private static final Locale RU = new Locale("ru");
+
+    private Ui ui;
+    private ScrollView scroll;
+    private LinearLayout page;
+    private GlassHeader header;
+    private View back;
+    private TextView headerTitle;
+    private View bigTitle;
+    private int insetTop, insetBottom, insetIme;
+    /** The app picker's floating search bar (vivo puts search in a glass pill at the bottom). */
+    private FrameLayout searchBar;
+    private EditText search;
+    private View searchClear;
+    private LinearLayout appsList;
+    private String query = "";
+    private Screen screen = Screen.HOME;
+    /** Apps the double press can open, loaded once in the background; null until then. */
+    private volatile List<AppItem> apps;
+    private Drawable googleIcon;
+
+    private static final class AppItem {
+        final String pkg;
+        final String label;
+        final Drawable icon;
+
+        AppItem(String pkg, String label, Drawable icon) {
+            this.pkg = pkg;
+            this.label = label;
+            this.icon = icon;
+        }
+    }
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        ui = new Ui(this);
+        getWindow().getDecorView().setBackgroundColor(ui.bg);
+        if (Build.VERSION.SDK_INT >= 30) {
+            int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            getWindow().getInsetsController().setSystemBarsAppearance(ui.dark ? 0 : light, light);
+        }
+
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(ui.bg);
+        page = ui.column();
+        scroll = new ScrollView(this);
+        scroll.setClipToPadding(false);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroll.addView(page);
+        root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+
+        header = new GlassHeader(ui, scroll, page);
+        buildHeader();
+        root.addView(header, new FrameLayout.LayoutParams(-1, ui.dp(80)));
+        buildSearch(root);
+        setContentView(root);
+
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets i = insets.getInsets(WindowInsets.Type.systemBars());
+                insetTop = i.top;
+                insetBottom = i.bottom;
+                insetIme = insets.getInsets(WindowInsets.Type.ime()).bottom;
+            } else {
+                insetTop = insets.getSystemWindowInsetTop();
+                insetBottom = insets.getSystemWindowInsetBottom();
+            }
+            layoutChrome();
+            return insets;
+        });
+        scroll.setOnScrollChangeListener((v, x, y, ox, oy) -> updateGlass());
+
+        Checks.schedule(this);
+        // First launch: walk through setup before anything else.
+        if (!Setup.prefs(this).getBoolean("seen_setup", false) && Setup.remaining(this) > 0) {
+            screen = Screen.SETUP;
+        }
+        Setup.prefs(this).edit().putBoolean("seen_setup", true).apply();
+        handleIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handleIntent(intent);
+    }
+
+    // adb test hooks (use -f 0x24000000 when the app is already open):
+    //   --ez fix true              repair the assistant now (needs the permission)
+    //   --ez simulate_update true  treat the next settings check as the first after an OTA
+    //   --ez reset_watch true      forget the settings snapshot
+    //   --ez hint_update true      hint mode: pretend the system was just updated
+    private void handleIntent(Intent intent) {
+        boolean fix = intent.getBooleanExtra("fix", false);
+        boolean simulate = intent.getBooleanExtra("simulate_update", false);
+        boolean reset = intent.getBooleanExtra("reset_watch", false);
+        boolean hintUpdate = intent.getBooleanExtra("hint_update", false);
+        boolean picker = intent.getBooleanExtra(EXTRA_OPEN_PICKER, false);
+        String fixWhat = intent.getStringExtra(EXTRA_FIX);
+        String msgTest = intent.getStringExtra("msg_test"); // --es msg_test post|delete|edit|placeholder|off
+        if (msgTest != null) {
+            intent.removeExtra("msg_test");
+            startActivity(new Intent(this, MessagesActivity.class).putExtra("test", msgTest));
+        }
+        String tileMode = intent.getStringExtra("tile_mode");
+        if (tileMode != null) {
+            intent.removeExtra("tile_mode");
+            Setup.prefs(this).edit().putString("tile_mode", tileMode).apply(); // "activity" = old way
+        }
+        for (String k : new String[]{"fix", "simulate_update", "reset_watch", "hint_update",
+                EXTRA_OPEN_PICKER, EXTRA_FIX}) {
+            intent.removeExtra(k);
+        }
+        if (reset) background(() -> SettingsWatch.reset(this));
+        if (fix) background(() -> AssistantGuard.run(this, "вручную", true));
+        if (simulate) background(() -> SettingsWatch.check(this, true));
+        if (hintUpdate) background(() -> {
+            AssistantHint.simulateUpdate(this);
+            AssistantHint.check(this, "проверка как после обновления");
+        });
+        if (picker) AssistantHint.openPicker(this, true);
+        if ("power_vivo".equals(fixWhat)) explainVivoSwitch();
+        if ("power_pick".equals(fixWhat)) explainPicker();
+        if ("adblock".equals(fixWhat)) explainAdBlockManual();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (AssistantHint.justFixed) {
+            AssistantHint.justFixed = false;
+            toast("Готово, Circle to Search снова работает");
+        }
+        // Back from the picker: the watch is no longer needed (the app isn't frozen in front).
+        if (SystemClock.elapsedRealtime() - AssistantHint.pickerOpenedAt > 2000) {
+            PickerWatch.stop(this);
+        }
+        render();
+        // Take a settings snapshot right away, so an update is noticed even before the
+        // first hourly check.
+        background(() -> {
+            if (MESSAGES) MsgListener.rebind(this);
+            else if (MsgListener.on(this)) MsgListener.setOn(this, false); // parked: don't collect unseen
+            PowerCamera.check(this, "проверка");
+            SettingsWatch.check(this, false);
+            Setup.prefs(this).edit().putLong("last_check", System.currentTimeMillis()).apply();
+        });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        render();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (screen != Screen.HOME) {
+            show(Screen.HOME);
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    void refresh() {
+        runOnUiThread(this::render);
+    }
+
+    private void background(Runnable work) {
+        WORKER.execute(() -> {
+            work.run();
+            runOnUiThread(this::render);
+        });
+    }
+
+    private void show(Screen s) {
+        if (screen == Screen.APPS && s != Screen.APPS) resetSearch();
+        screen = s;
+        render();
+        scroll.scrollTo(0, 0);
+        updateGlass();
+    }
+
+    private void render() {
+        if (isFinishing()) return;
+        int y = scroll.getScrollY();
+        page.removeAllViews();
+        bigTitle = null;
+        switch (screen) {
+            case SETUP: renderSetup(); break;
+            case HISTORY: renderHistory(); break;
+            case REPORT: renderReport(); break;
+            case APPS: renderApps(); break;
+            default: renderHome(); break;
+        }
+        layoutChrome();
+        scroll.post(() -> {
+            scroll.scrollTo(0, y);
+            updateGlass();
+        });
+    }
+
+    // ---- chrome: glass header, back button, paddings ----------------------------------------
+
+    private void buildHeader() {
+        LinearLayout bar = ui.row();
+        FrameLayout b = new FrameLayout(this);
+        b.setBackground(ui.ripple(ui.glass(ui.dp(22))));
+        View chev = new View(this);
+        chev.setBackground(ui.new Chevron(ui.heading, true));
+        b.addView(chev, new FrameLayout.LayoutParams(-1, -1));
+        b.setOnClickListener(v -> show(Screen.HOME));
+        b.setContentDescription("Назад");
+        if (Build.VERSION.SDK_INT >= 28 && !ui.dark) b.setElevation(ui.dp(1));
+        back = b;
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(ui.dp(44), ui.dp(44));
+        bp.rightMargin = ui.dp(14);
+        bar.addView(b, bp);
+        headerTitle = ui.label("", 20, ui.heading, true);
+        headerTitle.setSingleLine(true);
+        headerTitle.setEllipsize(TextUtils.TruncateAt.END);
+        bar.addView(headerTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        bar.setPadding(ui.dp(22), 0, ui.dp(22), 0);
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(-1, ui.dp(44), Gravity.BOTTOM);
+        p.bottomMargin = ui.dp(14 + GlassHeader.FADE_DP);
+        header.addView(bar, p);
+    }
+
+    private int headerHeight() {
+        return insetTop + ui.dp(72 + GlassHeader.FADE_DP);
+    }
+
+    private void layoutChrome() {
+        ViewGroup.LayoutParams hp = header.getLayoutParams();
+        if (hp.height != headerHeight()) {
+            hp.height = headerHeight();
+            header.setLayoutParams(hp);
+        }
+        boolean home = screen == Screen.HOME;
+        back.setVisibility(home ? View.GONE : View.VISIBLE);
+        headerTitle.setText(titleOf(screen));
+        int top = home ? insetTop + ui.dp(28) : headerHeight() - ui.dp(GlassHeader.FADE_DP - 4);
+        boolean apps = screen == Screen.APPS;
+        searchBar.setVisibility(apps ? View.VISIBLE : View.GONE);
+        FrameLayout.LayoutParams sp = (FrameLayout.LayoutParams) searchBar.getLayoutParams();
+        int sb = Math.max(insetBottom, insetIme) + ui.dp(12);
+        if (sp.bottomMargin != sb) {
+            sp.bottomMargin = sb;
+            searchBar.setLayoutParams(sp);
+        }
+        page.setPadding(ui.dp(24), top, ui.dp(24),
+                (apps ? Math.max(insetBottom, insetIme) + ui.dp(84) : insetBottom + ui.dp(36)));
+        updateGlass();
+    }
+
+    private static String titleOf(Screen s) {
+        switch (s) {
+            case SETUP: return "Настройка";
+            case HISTORY: return "История";
+            case REPORT: return "Обновления системы";
+            case APPS: return "Что открывать";
+            default: return "Origin Toolbox";
+        }
+    }
+
+    /** Glass shows once the page scrolls under the header; on home the small title fades in too. */
+    private void updateGlass() {
+        int y = scroll.getScrollY();
+        if (back != null && back.getVisibility() == View.VISIBLE) back.invalidate();
+        if (screen == Screen.HOME) {
+            float t = 0;
+            if (bigTitle != null) {
+                int under = bigTitle.getTop() + bigTitle.getHeight() - headerHeight() + ui.dp(GlassHeader.FADE_DP + 6);
+                t = (y - under) / (float) ui.dp(20);
+            }
+            t = Math.max(0, Math.min(1, t));
+            headerTitle.setAlpha(t);
+            header.setGlass(Math.min(1, y / (float) ui.dp(24)));
+        } else {
+            headerTitle.setAlpha(1);
+            header.setGlass(y / (float) ui.dp(16));
+        }
+    }
+
+    // ---- home ---------------------------------------------------------------------------
+
+    private void renderHome() {
+        TextView title = ui.label("Origin Toolbox", 33, ui.heading, true);
+        page.addView(title);
+        bigTitle = title;
+
+        boolean canWrite = Perms.canWriteSettings(this);
+        int left = Setup.remaining(this);
+        String ctsProblem = left > 0 ? null : canWrite
+                ? (AssistantGuard.needsFix(this) ? "fix" : null)
+                : AssistantHint.problem(this);
+        PowerCamera.State power = PowerCamera.state(this);
+        boolean attention = left > 0 || ctsProblem != null
+                || power == PowerCamera.State.VIVO_OFF || power == PowerCamera.State.NOT_CHOSEN;
+
+        long last = Setup.prefs(this).getLong("last_check", 0);
+        String status = attention ? "Нужно ваше внимание" : "Всё в порядке"
+                + (last > 0 ? " · проверено в " + new SimpleDateFormat("HH:mm", RU).format(new Date(last)) : "");
+        TextView st = ui.label(status, 15, attention ? ui.amber : ui.sub, false);
+        LinearLayout.LayoutParams sp = Ui.matchWrap(ui.dp(4));
+        sp.leftMargin = ui.dp(2);
+        page.addView(st, sp);
+
+        // Circle to Search
+        ui.section(page, "Главное");
+        LinearLayout cts = ui.card(page, 0);
+        if (left > 0) {
+            ui.addRow(cts, ui.row(googleIcon(), 36, "Circle to Search",
+                    "Осталось " + plural(left, "шаг", "шага", "шагов") + " настройки", ui.amber,
+                    ui.value("Продолжить", ui.accent), true), v -> show(Screen.SETUP));
+        } else if (ctsProblem != null) {
+            ui.addRow(cts, ui.row(googleIcon(), 36, "Circle to Search",
+                    "Отключился после обновления", ui.amber,
+                    ui.value("Подключить", ui.accent), true), v -> {
+                if (canWrite) background(() -> AssistantGuard.run(this, "вручную", true));
+                else explainReconnect();
+            });
+        } else {
+            ui.addRow(cts, ui.row(googleIcon(), 36, "Circle to Search",
+                    "Плитка в шторке или долгое нажатие на значок", ui.sub, null, false), null);
+            ui.addRow(cts, ui.row(null, 0, "Попробовать", null, 0, null, true), v -> {
+                String err = Cts.trigger(this);
+                if (err != null) toast(err);
+            });
+        }
+
+        // Double press of the power button
+        ui.section(page, "Кнопка питания");
+        LinearLayout pc = ui.card(page, 0);
+        String label = PowerCamera.targetLabel(this);
+        boolean camera = PowerCamera.target(this).isEmpty();
+        String sub;
+        int subColor = ui.sub;
+        switch (power) {
+            case OFF: sub = "Выключено"; break;
+            case VIVO_OFF: sub = "Выключено в настройках vivo"; subColor = ui.amber; break;
+            case NOT_CHOSEN: sub = "Нужно выбрать Origin Toolbox"; subColor = ui.amber; break;
+            default: sub = label + (camera ? " · без разблокировки" : " · после разблокировки");
+        }
+        VivoSwitch sw = new VivoSwitch(ui, power != PowerCamera.State.OFF);
+        sw.setListener(on -> background(() -> {
+            PowerCamera.setEnabled(this, on);
+            PowerCamera.State s = PowerCamera.state(this);
+            if (s == PowerCamera.State.VIVO_OFF) runOnUiThread(this::explainVivoSwitch);
+            else if (s == PowerCamera.State.NOT_CHOSEN) runOnUiThread(this::explainPicker);
+        }));
+        Ui.Row pr = ui.addRow(pc, ui.row(targetIcon(), 36, "Двойное нажатие", sub, subColor, sw, false),
+                v -> show(Screen.APPS));
+        if (power == PowerCamera.State.OFF) pr.icon.setAlpha(0.4f);
+        if (power == PowerCamera.State.VIVO_OFF) {
+            ui.addRow(pc, accentRow("Включить в настройках vivo"), v -> explainVivoSwitch());
+        } else if (power == PowerCamera.State.NOT_CHOSEN) {
+            ui.addRow(pc, accentRow("Выбрать Origin Toolbox"), v -> explainPicker());
+        }
+        ui.footnote(page, "Нажмите на значок, чтобы выбрать, что открывать.");
+
+        // Ads blocked phone-wide through Private DNS
+        ui.section(page, "Реклама");
+        LinearLayout ads = ui.card(page, 0);
+        boolean adOn = AdBlock.isOn(this);
+        VivoSwitch asw = new VivoSwitch(ui, adOn);
+        asw.setListener(on -> {
+            if (!AdBlock.canSwitch(this)) {
+                explainAdBlockManual();
+                render();
+                return;
+            }
+            background(() -> {
+                AdBlock.set(this, on);
+                if (on && !AdBlock.works(this, 15_000)) {
+                    AdBlock.set(this, false);
+                    runOnUiThread(() -> toast("Сервер блокировки сейчас не отвечает, вернули как было"));
+                }
+            });
+        });
+        Ui.Row ar = ui.addRow(ads, ui.row(getDrawable(Res.drawable(this, "ic_adblock")), 36, "Без рекламы",
+                adOn ? "Рекламу в играх и приложениях не загружает" : "Выключено", ui.sub, asw, false),
+                v -> explainAdBlock());
+        if (!adOn) ar.icon.setAlpha(0.4f);
+        ui.footnote(page, "Приложения остаются в сети, поэтому ошибки «нет интернета» не будет. "
+                + "Реклама за награду тоже пропадёт. Есть плитка «Без рекламы» для шторки.");
+
+        // Messages kept from messenger notifications (parked, see MESSAGES)
+        if (MESSAGES) renderMessagesRow();
+
+        // Secondary
+        ui.section(page, "Ещё");
+        LinearLayout more = ui.card(page, 0);
+        SettingsWatch.Report rep = SettingsWatch.loadReport(this);
+        String upd;
+        if (rep == null) {
+            upd = "Пока не было";
+        } else {
+            upd = new SimpleDateFormat("d MMM", RU).format(new Date(rep.time)).replace(".", "");
+        }
+        ui.addRow(more, ui.row(null, 0, "Обновления системы", null, 0, ui.value(upd, ui.value), true),
+                v -> show(Screen.REPORT));
+        ui.addRow(more, ui.row(null, 0, "История", null, 0, null, true), v -> show(Screen.HISTORY));
+        ui.addRow(more, ui.row(null, 0, "Настройка", null, 0,
+                ui.value(left == 0 ? "Готово" : (total() - left) + " из " + total(),
+                        left == 0 ? ui.value : ui.amber), true), v -> show(Screen.SETUP));
+
+        TextView ver = ui.label("Origin Toolbox " + version(), 13, ui.section, false);
+        ver.setGravity(Gravity.CENTER);
+        page.addView(ver, Ui.matchWrap(ui.dp(28)));
+    }
+
+    private void renderMessagesRow() {
+        ui.section(page, "Сообщения");
+        LinearLayout msgs = ui.card(page, 0);
+        boolean msgOn = MsgListener.on(this), msgAccess = MsgListener.enabled(this);
+        VivoSwitch msw = new VivoSwitch(ui, msgOn && msgAccess);
+        msw.setListener(on -> {
+            if (on && !MsgListener.enabled(this)) {
+                MsgStore.prefs(this).edit().putBoolean("on", true).apply();
+                startActivity(new Intent(this, MessagesActivity.class)); // shows how to allow access
+                return;
+            }
+            background(() -> MsgListener.setOn(this, on));
+        });
+        String msub = !msgOn ? "Выключено" : !msgAccess ? "Нужен доступ к уведомлениям"
+                : "Останутся, даже если их удалят";
+        Ui.Row mr = ui.addRow(msgs, ui.row(getDrawable(Res.drawable(this, "ic_messages")), 36,
+                "Сохранённые сообщения", msub, msgOn && !msgAccess ? ui.amber : ui.sub, msw, false),
+                v -> startActivity(new Intent(this, MessagesActivity.class)));
+        if (!(msgOn && msgAccess)) mr.icon.setAlpha(0.4f);
+        ui.footnote(page, "Нажмите на значок, чтобы открыть сохранённые чаты.");
+    }
+
+    private Ui.Row accentRow(String title) {
+        Ui.Row r = ui.row(null, 0, title, null, 0, null, true);
+        r.title.setTextColor(ui.accent);
+        return r;
+    }
+
+    private Drawable googleIcon() {
+        if (googleIcon == null) {
+            try {
+                googleIcon = getPackageManager().getApplicationIcon(AssistantGuard.GOOGLE);
+            } catch (Exception e) {
+                googleIcon = getDrawable(Res.drawable(this, "ic_tile"));
+            }
+        }
+        return googleIcon;
+    }
+
+    private Drawable targetIcon() {
+        try {
+            String pkg = PowerCamera.target(this);
+            return getPackageManager().getApplicationIcon(pkg.isEmpty() ? PowerCamera.CAMERA_PKG : pkg);
+        } catch (Exception e) {
+            return getDrawable(Res.drawable(this, "ic_tile"));
+        }
+    }
+
+    private static int total() {
+        int n = 0;
+        for (Setup.Step s : Setup.STEPS) if (!s.optional) n++;
+        return n;
+    }
+
+    private String version() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    // ---- guidance before system screens ------------------------------------------------------
+
+    /** Says what to do on the next system screen, then opens it. */
+    private void guide(String title, String text, String button, Runnable open) {
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(text)
+                .setPositiveButton(button, (d, w) -> open.run())
+                .setNegativeButton("Позже", null)
+                .show();
+    }
+
+    private void explainVivoSwitch() {
+        guide("Включите двойное нажатие",
+                "Откроется страница vivo «Кошелёк и оплата». Пролистайте её вниз и включите "
+                        + "переключатель «Double press the Power button to quickly swipe cards» "
+                        + "(двойное нажатие кнопки питания). Это обычная настройка vivo, её можно "
+                        + "выключить обратно.",
+                "Открыть", () -> {
+                    if (!Setup.open(this, PowerCamera.vivoSwitchIntent(this))) {
+                        toast("Не удалось открыть. Настройки → Wallet & payment.");
+                    }
+                });
+    }
+
+    private void explainAdBlock() {
+        new AlertDialog.Builder(this)
+                .setTitle("Без рекламы")
+                .setMessage("Телефон узнаёт адреса сайтов через «Частный DNS». Когда блокировка "
+                        + "включена, им занимается " + AdBlock.HOST + " (AdGuard): адреса рекламных "
+                        + "сетей он не выдаёт, и реклама просто не загружается. Остальной интернет "
+                        + "работает как обычно.\n\nНе убирает рекламу, которую показывают сами "
+                        + "сервисы со своих серверов, например в YouTube и Instagram. Если какое-то "
+                        + "приложение перестало работать, выключите и проверьте ещё раз.")
+                .setPositiveButton("Понятно", null)
+                .show();
+    }
+
+    /** Without WRITE_SECURE_SETTINGS: the same thing by hand in vivo's settings. */
+    private void explainAdBlockManual() {
+        guide("Включите вручную",
+                "Адрес " + AdBlock.HOST + " скопируется сам. На следующем экране выберите "
+                        + "«Имя хоста поставщика частного DNS», вставьте адрес и сохраните. "
+                        + "Выключается там же: «Автоматически».",
+                "Открыть", () -> AdBlock.openSettings(this));
+    }
+
+    private void explainPicker() {
+        guide("Последний шаг",
+                "Появится окно выбора. Нажмите «" + PowerCamera.PICKER_LABEL + "», затем «Всегда» "
+                        + "(Always), чтобы телефон больше не спрашивал.",
+                "Понятно", () -> {
+                    if (!Setup.open(this, PowerCamera.pickerIntent(this))) {
+                        toast("Не удалось открыть окно выбора");
+                    }
+                });
+    }
+
+    private void explainReconnect() {
+        new AlertDialog.Builder(this)
+                .setTitle("Подключить заново")
+                .setMessage("Откроется окно выбора ассистента. Выберите None, затем Google и нажмите "
+                        + "Change (Изменить). Это около 10 секунд.")
+                .setPositiveButton("Открыть", (d, w) -> AssistantHint.openPicker(this, true))
+                .setNeutralButton("Всё работает", (d, w) -> background(() -> {
+                    AssistantHint.accept(this);
+                    History.add(this, "отмечено, что Circle to Search работает");
+                }))
+                .setNegativeButton("Позже", null)
+                .show();
+    }
+
+    // ---- what the double press opens --------------------------------------------------------
+
+    private void renderApps() {
+        List<AppItem> all = apps;
+        if (all == null) {
+            ui.footnote(page, "Загружаю приложения…");
+            WORKER.execute(() -> {
+                apps = loadApps();
+                runOnUiThread(() -> { if (screen == Screen.APPS) render(); });
+            });
+            return;
+        }
+        appsList = ui.column();
+        page.addView(appsList, new LinearLayout.LayoutParams(-1, -2));
+        fillApps();
+    }
+
+    /** The picker list for the current search text; rebuilt on every keystroke. */
+    private void fillApps() {
+        if (appsList == null || apps == null) return;
+        appsList.removeAllViews();
+        String q = query.trim().toLowerCase(RU);
+        String current = PowerCamera.target(this);
+        LinearLayout first = null, rest = null;
+        int shown = 0;
+        for (AppItem a : apps) {
+            boolean cam = a.pkg.equals(PowerCamera.CAMERA_PKG);
+            if (!q.isEmpty() && !a.label.toLowerCase(RU).contains(q)
+                    && !(cam && ("камера".contains(q) || "camera".contains(q)))) continue;
+            shown++;
+            boolean picked = cam ? current.isEmpty() : a.pkg.equals(current);
+            TextView mark = picked ? ui.label("✓", 18, ui.accent, true) : null;
+            Ui.Row r = ui.row(a.icon, 32, a.label, cam ? "По умолчанию · без разблокировки" : null,
+                    ui.sub, mark, false);
+            if (!cam) {
+                // A long list: tighter rows, like the system app lists.
+                r.view.setMinimumHeight(ui.dp(52));
+                r.view.setPadding(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(4));
+                r.title.setTextSize(16);
+            }
+            if (picked) r.title.setTextColor(ui.accent);
+            LinearLayout card;
+            if (cam) {
+                if (first == null) first = ui.card(appsList, 8);
+                card = first;
+            } else {
+                if (rest == null) {
+                    if (q.isEmpty()) ui.section(appsList, "Приложения");
+                    rest = ui.card(appsList, q.isEmpty() ? 0 : 8);
+                }
+                card = rest;
+            }
+            ui.addRow(card, r, v -> {
+                PowerCamera.setTarget(this, cam ? "" : a.pkg);
+                toast("Двойное нажатие откроет: " + a.label);
+                show(Screen.HOME);
+            });
+        }
+        if (shown == 0) {
+            TextView none = ui.footnote(appsList, "Ничего не найдено");
+            none.setGravity(Gravity.CENTER);
+        } else if (q.isEmpty()) {
+            ui.footnote(appsList, "Остальные приложения откроются после разблокировки лицом или отпечатком.");
+        }
+    }
+
+    private void buildSearch(FrameLayout root) {
+        // A floating search pill at the bottom, like the one in vivo Settings.
+        searchBar = new FrameLayout(this);
+        searchBar.setBackground(ui.rounded(ui.dark ? 0xFF3B3B3B : 0xFFFFFFFF, ui.dp(26)));
+        if (Build.VERSION.SDK_INT >= 28) {
+            searchBar.setElevation(ui.dp(ui.dark ? 0 : 3));
+        }
+        LinearLayout row = ui.row();
+        row.setPadding(ui.dp(18), 0, ui.dp(8), 0);
+        View mag = new View(this);
+        mag.setBackground(ui.new Magnifier(ui.sub));
+        row.addView(mag, new LinearLayout.LayoutParams(ui.dp(20), ui.dp(20)));
+        search = new EditText(this);
+        search.setBackground(null);
+        search.setHint("Поиск приложений");
+        search.setHintTextColor(ui.sub);
+        search.setTextColor(ui.text);
+        search.setTextSize(17);
+        search.setSingleLine(true);
+        search.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        search.setPadding(ui.dp(10), 0, ui.dp(4), 0);
+        search.setOnEditorActionListener((v, id, e) -> {
+            hideKeyboard();
+            return true;
+        });
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(Editable e) {
+                query = e.toString();
+                searchClear.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);
+                fillApps();
+                scroll.scrollTo(0, 0);
+                updateGlass();
+            }
+        });
+        row.addView(search, new LinearLayout.LayoutParams(0, -1, 1));
+        TextView clear = ui.label("✕", 16, ui.sub, false);
+        clear.setGravity(Gravity.CENTER);
+        clear.setBackground(ui.ripple(null));
+        clear.setOnClickListener(v -> search.setText(""));
+        clear.setContentDescription("Очистить");
+        clear.setVisibility(View.GONE);
+        searchClear = clear;
+        row.addView(clear, new LinearLayout.LayoutParams(ui.dp(40), ui.dp(40)));
+        searchBar.addView(row, new FrameLayout.LayoutParams(-1, -1));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, ui.dp(52), Gravity.BOTTOM);
+        lp.leftMargin = ui.dp(20);
+        lp.rightMargin = ui.dp(20);
+        root.addView(searchBar, lp);
+        searchBar.setVisibility(View.GONE);
+    }
+
+    private void hideKeyboard() {
+        InputMethodManager im = getSystemService(InputMethodManager.class);
+        if (im != null) im.hideSoftInputFromWindow(search.getWindowToken(), 0);
+        search.clearFocus();
+    }
+
+    private void resetSearch() {
+        if (search == null) return;
+        hideKeyboard();
+        query = "";
+        search.setText("");
+        appsList = null;
+    }
+
+    /** The camera first, then every app with a launcher icon, by name. */
+    private List<AppItem> loadApps() {
+        PackageManager pm = getPackageManager();
+        List<ResolveInfo> found = pm.queryIntentActivities(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
+        List<AppItem> out = new ArrayList<>();
+        AppItem camera = null;
+        Set<String> seen = new HashSet<>();
+        for (ResolveInfo ri : found) {
+            String pkg = ri.activityInfo.packageName;
+            if (pkg.equals(getPackageName()) || !seen.add(pkg)) continue;
+            AppItem a = new AppItem(pkg, String.valueOf(ri.loadLabel(pm)), ri.loadIcon(pm));
+            if (pkg.equals(PowerCamera.CAMERA_PKG)) camera = a;
+            else out.add(a);
+        }
+        Collator byName = Collator.getInstance(RU);
+        out.sort((x, y) -> byName.compare(x.label, y.label));
+        if (camera != null) out.add(0, camera);
+        return out;
+    }
+
+    // ---- setup --------------------------------------------------------------------------
+
+    private void renderSetup() {
+        int done = total() - Setup.remaining(this);
+        ui.footnote(page, done == total() ? "Всё настроено. Шаги можно пройти заново в любой момент."
+                : "Готово " + done + " из " + total() + ". Нажимайте по порядку — "
+                + "перед каждым системным экраном будет подсказка.");
+
+        LinearLayout must = null, optional = null;
+        for (Setup.Step s : Setup.STEPS) {
+            boolean ok = Setup.isDone(this, s);
+            LinearLayout card;
+            if (s.optional) {
+                if (optional == null) {
+                    ui.section(page, "По желанию");
+                    optional = ui.card(page, 0);
+                }
+                card = optional;
+            } else {
+                if (must == null) must = ui.card(page, 14);
+                card = must;
+            }
+            Drawable mark = ui.new StepMark(ok);
+            boolean opened = s.kind == Setup.Kind.MANUAL
+                    && Setup.prefs(this).getBoolean("opened_" + s.id, false);
+            TextView trailing = ok ? ui.value("Готово", ui.value)
+                    : ui.value(opened ? "Отметить" : s.action, ui.accent);
+            Ui.Row r = ui.row(mark, 26, s.title, ok ? null : s.why, ui.sub, trailing, !ok && !opened);
+            if (opened && !ok) {
+                // A manual step was opened: tapping "Отметить" confirms, the row opens it again.
+                trailing.setOnClickListener(v -> {
+                    Setup.markDone(this, s, true);
+                    render();
+                });
+                trailing.setPadding(ui.dp(8), ui.dp(8), 0, ui.dp(8));
+            }
+            ui.addRow(card, r, ok ? null : v -> runStep(s));
+        }
+    }
+
+    private void runStep(Setup.Step s) {
+        Runnable go = () -> {
+            String msg = Setup.run(this, s);
+            if (msg != null) toast(msg);
+            if (s.kind == Setup.Kind.MANUAL) {
+                Setup.prefs(this).edit().putBoolean("opened_" + s.id, true).apply();
+            }
+        };
+        if (s.hint != null) guide(s.title, s.hint, "Открыть", go);
+        else go.run();
+    }
+
+    // ---- history ------------------------------------------------------------------------
+
+    private void renderHistory() {
+        String all = History.get(this);
+        String today = new SimpleDateFormat("dd.MM", RU).format(new Date());
+        Calendar y = Calendar.getInstance();
+        y.add(Calendar.DAY_OF_YEAR, -1);
+        String yesterday = new SimpleDateFormat("dd.MM", RU).format(y.getTime());
+        String day = null;
+        LinearLayout card = null;
+        int shown = 0;
+        for (String line : all.split("\n")) {
+            line = line.trim();
+            if (line.isEmpty() || line.contains("DBG") || line.length() < 12) continue;
+            String d = line.substring(0, 5), time = line.substring(6, 11);
+            String what = capitalize(line.substring(11).trim());
+            if (!d.equals(day)) {
+                day = d;
+                ui.section(page, d.equals(today) ? "Сегодня" : d.equals(yesterday) ? "Вчера" : dayName(d));
+                card = ui.card(page, 0);
+            }
+            Ui.Row r = ui.row(null, 0, what, null, 0, ui.value(time, ui.value), false);
+            r.title.setTextSize(15);
+            ui.addRow(card, r, null);
+            shown++;
+        }
+        if (shown == 0) ui.footnote(page, "Пока ничего не происходило.");
+    }
+
+    private static String dayName(String ddmm) {
+        try {
+            Date d = new SimpleDateFormat("dd.MM", RU).parse(ddmm);
+            return new SimpleDateFormat("d MMMM", RU).format(d);
+        } catch (Exception e) {
+            return ddmm;
+        }
+    }
+
+    // ---- update report ------------------------------------------------------------------
+
+    private void renderReport() {
+        SettingsWatch.Report rep = SettingsWatch.loadReport(this);
+        if (rep == null) {
+            ui.footnote(page, "Обновлений пока не было. После обновления vivo здесь появится, "
+                    + "какие системные настройки оно поменяло.");
+            return;
+        }
+        boolean canWrite = Perms.canWriteSettings(this);
+        int n = rep.changes.size();
+        String when = new SimpleDateFormat("d MMMM, HH:mm", RU).format(new Date(rep.time));
+        ui.section(page, when + " · " + (n == 0 ? "без изменений"
+                : plural(n, "изменение", "изменения", "изменений")));
+        if (n == 0) return;
+        LinearLayout card = ui.card(page, 0);
+        for (SettingsWatch.Change ch : rep.changes) {
+            TextView action = null;
+            if (canWrite) {
+                action = ch.restored ? ui.value("Возвращено", ui.value) : ui.value("Вернуть", ui.accent);
+                if (!ch.restored) action.setOnClickListener(v -> background(() -> {
+                    String err = SettingsWatch.restore(this, ch);
+                    SettingsWatch.saveReport(this, rep);
+                    if (err != null) runOnUiThread(() -> toast("Не получилось вернуть"));
+                }));
+            }
+            Ui.Row r = ui.row(null, 0, ch.key, SettingsWatch.show(ch.before) + " → "
+                    + SettingsWatch.show(ch.after), ui.sub, action, false);
+            r.title.setTypeface(Typeface.MONOSPACE);
+            r.title.setTextSize(14);
+            r.subtitle.setMaxLines(3);
+            r.subtitle.setEllipsize(TextUtils.TruncateAt.END);
+            ui.addRow(card, r, null);
+        }
+        ui.footnote(page, "Это технический список для тех, кому интересно. Делать с ним ничего не нужно.");
+    }
+
+    // ---- bits ---------------------------------------------------------------------------
+
+    private static String plural(int n, String one, String few, String many) {
+        int m10 = n % 10, m100 = n % 100;
+        String w = m10 == 1 && m100 != 11 ? one
+                : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many;
+        return n + " " + w;
+    }
+
+    private static String capitalize(String s) {
+        return s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1);
+    }
+
+    private void toast(String s) {
+        Toast.makeText(this, s, Toast.LENGTH_LONG).show();
+    }
+}

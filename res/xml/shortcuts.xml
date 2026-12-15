@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press the app icon: "Circle to Search". -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="cts"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut"
+        android:shortcutShortLabel="@string/cts_short"
+        android:shortcutLongLabel="@string/cts_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="io.github.montecrist0.toolbox"
+            android:targetClass="io.github.montecrist0.toolbox.TriggerActivity" />
+    </shortcut>
+</shortcuts>

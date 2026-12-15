@@ -1,0 +1,177 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.montecrist0.toolbox"
+    android:versionCode="16"
+    android:versionName="3.0">
+
+    <!-- Optional, granted once over adb; enables full auto-repair:
+         pm grant io.github.montecrist0.toolbox android.permission.WRITE_SECURE_SETTINGS
+         Without it the app runs in hint mode. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <!-- Ad blocking: checks that the network still works through the new DNS. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- The tile closes the shade itself before opening Circle to Search. -->
+    <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
+    <!-- Hint mode: keeps the app awake while the user is in the assistant picker. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- Messages: copies of the photos and voice messages messengers save in shared storage.
+         Granted by the user in Settings ("All files access"); optional. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+
+    <!-- Lets setup see whether the Google app is installed (package visibility, Android 11+). -->
+    <queries>
+        <package android:name="com.google.android.googlequicksearchbox" />
+        <!-- Passkey guard: checks that Google's passkey service is installed. -->
+        <package android:name="com.google.android.gms" />
+        <!-- Power-button camera: opens the camera, and checks who gets vivo's double press. -->
+        <package android:name="com.android.camera" />
+        <package android:name="com.vivo.wallet" />
+        <!-- vivo's "Wallet & payment" page holds the double-press switch (see PowerCamera). -->
+        <package android:name="com.vivo.pay" />
+        <!-- Ad blocking: vivo's Private DNS page, for phones without the settings permission. -->
+        <intent>
+            <action android:name="com.vivo.settings.PRIVATE_DNS_SETTINGS" />
+        </intent>
+        <!-- The list of apps the double press can open. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="vivo.intent.action.NFC_BASEAPP_SWIPE_ACTIVITY" />
+        </intent>
+        <intent>
+            <action android:name="vivo.intent.action.NFC_BUS_SWINGSPLASH" />
+        </intent>
+        <!-- Messages: icons of the messengers whose chats are kept. -->
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+        <package android:name="org.telegram.messenger" />
+        <package android:name="org.telegram.messenger.web" />
+        <package android:name="com.radolyn.ayugram" />
+        <package android:name="org.thunderdog.challegram" />
+        <package android:name="com.viber.voip" />
+        <package android:name="com.instagram.android" />
+        <package android:name="com.facebook.orca" />
+        <package android:name="org.thoughtcrime.securesms" />
+        <package android:name="com.skype.raider" />
+        <package android:name="com.discord" />
+        <package android:name="com.snapchat.android" />
+        <package android:name="jp.naver.line.android" />
+    </queries>
+
+    <application
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:theme="@style/Main">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity>
+
+        <!-- Invisible: opens Circle to Search and closes. Used by the tile and the icon shortcut. -->
+        <activity
+            android:name=".TriggerActivity"
+            android:exported="true"
+            android:theme="@style/Invisible"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="" />
+
+        <!-- Invisible: vivo's power-button double press lands here (picked once with "Always")
+             and it opens the camera or the app picked in Toolbox. Shows over the lock screen.
+             No noHistory: it waits on the lock screen for the unlock and closes itself. -->
+        <activity
+            android:name=".PowerCameraActivity"
+            android:exported="true"
+            android:label="@string/power_camera"
+            android:theme="@style/Invisible"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:taskAffinity="">
+            <intent-filter>
+                <action android:name="vivo.intent.action.NFC_BASEAPP_SWIPE_ACTIVITY" />
+                <action android:name="vivo.intent.action.NFC_BUS_SWINGSPLASH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".TriggerTile"
+            android:exported="true"
+            android:label="@string/cts_short"
+            android:icon="@drawable/ic_tile"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".AdBlockTile"
+            android:exported="true"
+            android:label="Без рекламы"
+            android:icon="@drawable/ic_tile_adblock"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+        </service>
+
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <activity
+            android:name=".MessagesActivity"
+            android:launchMode="singleTop"
+            android:exported="false"
+            android:label="Сообщения"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Keeps messenger messages from notifications (see MsgListener). -->
+        <service
+            android:name=".MsgListener"
+            android:label="Сохранение сообщений"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <provider
+            android:name=".FilesProvider"
+            android:authorities="io.github.montecrist0.toolbox.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <service
+            android:name=".PickerWatch"
+            android:foregroundServiceType="shortService"
+            android:exported="false" />
+
+        <service
+            android:name=".CheckJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
+    </application>
+</manifest>
