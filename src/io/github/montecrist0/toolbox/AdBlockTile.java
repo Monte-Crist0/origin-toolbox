@@ -19,9 +19,11 @@ public class AdBlockTile extends TileService {
     private void update() {
         Tile t = getQsTile();
         if (t == null) return;
-        boolean on = AdBlock.isOn(this);
+        boolean on = AdBlock.wanted(this);
         t.setState(on ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
-        if (Build.VERSION.SDK_INT >= 29) t.setSubtitle(on ? "Включено" : "Выключено");
+        if (Build.VERSION.SDK_INT >= 29) {
+            t.setSubtitle(AdBlock.paused(this) ? "На паузе" : on ? "Включено" : "Выключено");
+        }
         t.updateTile();
     }
 
@@ -41,7 +43,7 @@ public class AdBlockTile extends TileService {
             }
             return;
         }
-        boolean on = !AdBlock.isOn(this);
+        boolean on = !AdBlock.wanted(this);
         AdBlock.set(this, on);
         update();
         if (!on) return;

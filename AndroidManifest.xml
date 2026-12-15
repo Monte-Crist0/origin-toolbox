@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.montecrist0.toolbox"
-    android:versionCode="18"
-    android:versionName="3.2">
+    android:versionCode="19"
+    android:versionName="3.3">
 
     <!-- Optional, granted once over adb; enables full auto-repair:
          pm grant io.github.montecrist0.toolbox android.permission.WRITE_SECURE_SETTINGS
@@ -119,6 +119,11 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <!-- Woken when a network comes up, to check it still works with ad blocking. -->
+        <receiver
+            android:name=".NetReceiver"
+            android:exported="false" />
 
         <service
             android:name=".PickerWatch"

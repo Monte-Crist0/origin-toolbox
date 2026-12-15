@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Settings-style tile: a bell with a clock hand on blue. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#FF3D8BFF" android:pathData="M0,0h48v48h-48z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M24,11c-5,0 -9,4 -9,9v6.5l-2.5,3.5v1.5h23v-1.5l-2.5,-3.5v-6.5c0,-5 -4,-9 -9,-9z M20.5,33.5a3.5,3.5 0,0 0,7 0z" />
+    <path android:strokeColor="#FF3D8BFF" android:strokeWidth="2.2" android:strokeLineCap="round"
+        android:pathData="M24,17v5l3,2" />
+</vector>

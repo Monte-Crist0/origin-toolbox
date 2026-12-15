@@ -415,7 +415,7 @@ public class MainActivity extends Activity {
         // Ads blocked phone-wide through Private DNS
         ui.section(page, "Реклама");
         LinearLayout ads = ui.card(page, 0);
-        boolean adOn = AdBlock.isOn(this);
+        boolean adOn = AdBlock.wanted(this), adPaused = AdBlock.paused(this);
         VivoSwitch asw = new VivoSwitch(ui, adOn);
         asw.setListener(on -> {
             if (!AdBlock.canSwitch(this)) {
@@ -432,11 +432,37 @@ public class MainActivity extends Activity {
             });
         });
         Ui.Row ar = ui.addRow(ads, ui.row(getDrawable(Res.drawable(this, "ic_adblock")), 36, "Без рекламы",
-                adOn ? "Рекламу в играх и приложениях не загружает" : "Выключено", ui.sub, asw, false),
+                adPaused ? "На паузе: эта сеть её не пропускает" : adOn ? "Рекламу в играх и приложениях не загружает" : "Выключено",
+                adPaused ? ui.amber : ui.sub, asw, false),
                 v -> explainAdBlock());
         if (!adOn) ar.icon.setAlpha(0.4f);
         ui.footnote(page, "Приложения остаются в сети, поэтому ошибки «нет интернета» не будет. "
                 + "Реклама за награду тоже пропадёт. Есть плитка «Без рекламы» для шторки.");
+
+        // Android's own notification history, hidden by vivo
+        ui.section(page, "Уведомления");
+        LinearLayout nh = ui.card(page, 0);
+        boolean nhOn = NotifHistory.isOn(this);
+        VivoSwitch nsw = new VivoSwitch(ui, nhOn);
+        nsw.setListener(on -> {
+            if (!Perms.canWriteSettings(this)) {
+                explainNotifHistory();
+                render();
+                return;
+            }
+            background(() -> NotifHistory.set(this, on));
+        });
+        Ui.Row nr = ui.addRow(nh, ui.row(getDrawable(Res.drawable(this, "ic_notif_history")), 36,
+                "История уведомлений", nhOn ? "Всё, что пришло за последние 24 часа" : "Выключено",
+                ui.sub, nsw, false), v -> {
+                    if (NotifHistory.isOn(this)) {
+                        if (!NotifHistory.open(this)) toast("Не удалось открыть историю");
+                    } else {
+                        explainNotifHistory();
+                    }
+                });
+        if (!nhOn) nr.icon.setAlpha(0.4f);
+        ui.footnote(page, "Нажмите на значок, чтобы открыть историю. Там видно и смахнутые уведомления.");
 
         // Secondary
         ui.section(page, "Ещё");
@@ -545,6 +571,16 @@ public class MainActivity extends Activity {
                         + "«Имя хоста поставщика частного DNS», вставьте адрес и сохраните. "
                         + "Выключается там же: «Автоматически».",
                 "Открыть", () -> AdBlock.openSettings(this));
+    }
+
+    /** Without WRITE_SECURE_SETTINGS: Android's own screen has the switch. */
+    private void explainNotifHistory() {
+        guide("Включите историю",
+                "Откроется экран Android на английском. Включите переключатель "
+                        + "«Use notification history». Потом историю можно открывать здесь.",
+                "Открыть", () -> {
+                    if (!NotifHistory.open(this)) toast("Не удалось открыть экран истории");
+                });
     }
 
     private void explainPicker() {

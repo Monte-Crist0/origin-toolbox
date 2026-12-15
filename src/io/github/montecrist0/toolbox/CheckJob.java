@@ -7,7 +7,9 @@ public class CheckJob extends JobService {
     @Override
     public boolean onStartJob(final JobParameters params) {
         new Thread(() -> {
-            if (params.getJobId() == Checks.JOB_POWER) {
+            if (params.getJobId() == Checks.JOB_DNS) {
+                AdBlock.checkNetwork(this);
+            } else if (params.getJobId() == Checks.JOB_POWER) {
                 try {
                     PowerCamera.check(this, "кнопка питания изменилась");
                 } finally {

@@ -12,6 +12,8 @@ final class Checks {
     private static final int JOB_HOURLY = 2;
     /** Fires as soon as vivo's double-press switch changes (see PowerCamera). */
     static final int JOB_POWER = 3;
+    /** A network came up while ad blocking is on (see AdBlock.checkNetwork). */
+    static final int JOB_DNS = 4;
 
     private Checks() {}
 
@@ -46,6 +48,7 @@ final class Checks {
                     .build());
         }
         watchPowerSwitch(c);
+        AdBlock.watch(c);
     }
 
     /**
