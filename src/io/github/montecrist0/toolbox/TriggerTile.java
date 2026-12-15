@@ -40,7 +40,7 @@ public class TriggerTile extends TileService {
             new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
                 String err = Cts.trigger(app);
                 if (err != null) {
-                    android.widget.Toast.makeText(app, err + " Открой Origin Toolbox — подскажу, что сделать.",
+                    android.widget.Toast.makeText(app, err + " Откройте Origin Toolbox – там будет подсказка.",
                             android.widget.Toast.LENGTH_LONG).show();
                     History.add(app, "Circle to Search не запустился: " + err);
                 }

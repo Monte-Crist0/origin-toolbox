@@ -64,7 +64,7 @@ final class Cts {
             binder.transact(code, data, reply, 0);
             reply.readException();
             if (reply.readInt() != 0) return null;
-            return "Google не ответил — похоже, ассистента нужно переподключить.";
+            return "Google не ответил – похоже, ассистента нужно переподключить.";
         } catch (Throwable t) {
             return "Не получилось: " + t.getClass().getSimpleName();
         } finally {

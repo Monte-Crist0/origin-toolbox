@@ -42,7 +42,7 @@ public class TriggerActivity extends Activity {
     private void fire() {
         String err = Cts.trigger(getApplicationContext());
         if (err != null) {
-            Toast.makeText(getApplicationContext(), err + " Открой Origin Toolbox — подскажу, что сделать.",
+            Toast.makeText(getApplicationContext(), err + " Откройте Origin Toolbox – там будет подсказка.",
                     Toast.LENGTH_LONG).show();
             History.add(this, "Circle to Search не запустился: " + err);
             close();

@@ -119,7 +119,7 @@ final class SettingsWatch {
                 saveReport(c, rep);
                 found = rep.changes.size();
                 History.add(c, (simulateUpdate ? "проверка как после обновления" : "обновление системы")
-                        + ": изменено настроек — " + found);
+                        + ": изменено настроек – " + found);
                 // Without the permission nothing can be put back, so only the app shows the list.
                 if (found > 0 && Perms.canWriteSettings(c)) {
                     Notify.show(c, 2, "Обновление изменило настройки",

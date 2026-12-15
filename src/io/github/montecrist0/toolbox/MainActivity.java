@@ -427,7 +427,7 @@ public class MainActivity extends Activity {
                 AdBlock.set(this, on);
                 if (on && !AdBlock.works(this, 15_000)) {
                     AdBlock.set(this, false);
-                    runOnUiThread(() -> toast("Сервер блокировки сейчас не отвечает, вернули как было"));
+                    runOnUiThread(() -> toast("Сервер блокировки не отвечает, настройка возвращена"));
                 }
             });
         });
@@ -731,7 +731,7 @@ public class MainActivity extends Activity {
     private void renderSetup() {
         int done = total() - Setup.remaining(this);
         ui.footnote(page, done == total() ? "Всё настроено. Шаги можно пройти заново в любой момент."
-                : "Готово " + done + " из " + total() + ". Нажимайте по порядку — "
+                : "Готово " + done + " из " + total() + ". Нажимайте по порядку – "
                 + "перед каждым системным экраном будет подсказка.");
 
         LinearLayout must = null, optional = null;

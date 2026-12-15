@@ -51,7 +51,7 @@ public class AdBlockTile extends TileService {
             if (!AdBlock.works(app, 15_000)) {
                 AdBlock.set(app, false);
                 main.post(() -> {
-                    Toast.makeText(app, "Сервер блокировки не отвечает — вернул как было", Toast.LENGTH_LONG).show();
+                    Toast.makeText(app, "Сервер блокировки не отвечает, настройка возвращена", Toast.LENGTH_LONG).show();
                     update();
                 });
             }
