@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
     /** Set by the double-press notifications: "power_vivo" or "power_pick". */
     static final String EXTRA_FIX = "fix_what";
 
-    private enum Screen { HOME, SETUP, HISTORY, REPORT, APPS, SPEED, CTS, POWER, ADS, NOTIF, ICON }
+    private enum Screen { HOME, SETUP, HISTORY, REPORT, APPS, SPEED, CTS, POWER, ADS, NOTIF, ICON, SECONDS }
 
 
     /** One worker thread, so checks run in the order they were asked for. */
@@ -260,6 +260,7 @@ public class MainActivity extends Activity {
             case ADS: renderAds(); break;
             case NOTIF: renderNotif(); break;
             case ICON: renderIcons(); break;
+            case SECONDS: renderSeconds(); break;
             default: renderHome(); break;
         }
         layoutChrome();
@@ -339,6 +340,7 @@ public class MainActivity extends Activity {
             case ADS: return "Без рекламы";
             case NOTIF: return "История уведомлений";
             case ICON: return "Значок приложения";
+            case SECONDS: return "Секунды в часах";
             default: return "Origin Toolbox";
         }
     }
@@ -438,6 +440,11 @@ public class MainActivity extends Activity {
         float speedNow = SpeedUp.current(this);
         feature(ctl, getDrawable(Res.drawable(this, "ic_speedup")), "Скорость анимации",
                 SpeedUp.label(speedNow), ui.value, speedNow < 0 || Math.abs(speedNow - 1f) > 0.01f, Screen.SPEED);
+        if (ClockSeconds.available(this)) {
+            boolean secOn = ClockSeconds.isOn(this);
+            feature(ctl, getDrawable(Res.drawable(this, "ic_seconds")), "Секунды в часах",
+                    secOn ? "Вкл" : "Выкл", ui.value, secOn, Screen.SECONDS);
+        }
 
         ui.section(page, "Реклама и уведомления");
         LinearLayout quiet = ui.card(page, 0);
@@ -636,6 +643,30 @@ public class MainActivity extends Activity {
         }
         ui.footnote(page, "Android хранит уведомления за последние 24 часа, даже смахнутые. "
                 + "Origin Toolbox их не читает.");
+    }
+
+    private void renderSeconds() {
+        boolean on = ClockSeconds.isOn(this);
+        LinearLayout c = ui.card(page, 0);
+        masterSwitch(c, "Секунды в часах", null, 0, on, v -> {
+            if (!Perms.canWriteSettings(this)) {
+                explainSeconds();
+                render();
+                return;
+            }
+            background(() -> ClockSeconds.set(this, v));
+        });
+        ui.footnote(page, "Часы в строке состояния показывают секунды. Это функция Android, "
+                + "которую vivo спрятала из настроек.");
+    }
+
+    private void explainSeconds() {
+        guide("Включите секунды",
+                "Откроется скрытое меню Android. Нажмите «Got it», затем «Status bar» (Строка "
+                        + "состояния) → «Time» (Время) и выберите вариант с секундами.",
+                "Открыть", () -> {
+                    if (!ClockSeconds.openTuner(this)) toast("Не удалось открыть меню");
+                });
     }
 
     private Ui.Row accentRow(String title) {
