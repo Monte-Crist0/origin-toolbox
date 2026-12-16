@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
     /** Set by the double-press notifications: "power_vivo" or "power_pick". */
     static final String EXTRA_FIX = "fix_what";
 
-    private enum Screen { HOME, SETUP, HISTORY, REPORT, APPS, SPEED, CTS, POWER, ADS, NOTIF, ICON, SECONDS }
+    private enum Screen { HOME, SETUP, HISTORY, REPORT, APPS, SPEED, CTS, POWER, ADS, NOTIF, ICON, SECONDS, AWAKE, ABOUT }
 
 
     /** One worker thread, so checks run in the order they were asked for. */
@@ -240,8 +240,11 @@ public class MainActivity extends Activity {
         if (screen == Screen.APPS && s != Screen.APPS) resetSearch();
         screen = s;
         render();
-        scroll.scrollTo(0, 0);
-        updateGlass();
+        // render() puts the old scroll position back in a post; a new screen starts at the top
+        scroll.post(() -> {
+            scroll.scrollTo(0, 0);
+            updateGlass();
+        });
     }
 
     private void render() {
@@ -261,6 +264,8 @@ public class MainActivity extends Activity {
             case NOTIF: renderNotif(); break;
             case ICON: renderIcons(); break;
             case SECONDS: renderSeconds(); break;
+            case AWAKE: renderAwake(); break;
+            case ABOUT: renderAbout(); break;
             default: renderHome(); break;
         }
         layoutChrome();
@@ -341,6 +346,8 @@ public class MainActivity extends Activity {
             case NOTIF: return "История уведомлений";
             case ICON: return "Значок приложения";
             case SECONDS: return "Секунды в часах";
+            case AWAKE: return "Не гасить экран";
+            case ABOUT: return "О телефоне";
             default: return "Origin Toolbox";
         }
     }
@@ -445,6 +452,9 @@ public class MainActivity extends Activity {
             feature(ctl, getDrawable(Res.drawable(this, "ic_seconds")), "Секунды в часах",
                     secOn ? "Вкл" : "Выкл", ui.value, secOn, Screen.SECONDS);
         }
+        boolean awake = KeepAwake.isOn(this);
+        feature(ctl, getDrawable(Res.drawable(this, "ic_keepawake")), "Не гасить экран",
+                awake ? "Вкл" : "Выкл", ui.value, awake, Screen.AWAKE);
 
         ui.section(page, "Реклама и уведомления");
         LinearLayout quiet = ui.card(page, 0);
@@ -458,6 +468,7 @@ public class MainActivity extends Activity {
         // Secondary
         ui.section(page, "Система");
         LinearLayout more = ui.card(page, 0);
+        ui.addRow(more, ui.row(null, 0, "О телефоне", null, 0, null, true), v -> show(Screen.ABOUT));
         SettingsWatch.Report rep = SettingsWatch.loadReport(this);
         String upd;
         if (rep == null) {
@@ -658,6 +669,71 @@ public class MainActivity extends Activity {
         });
         ui.footnote(page, "Часы в строке состояния показывают секунды. Это функция Android, "
                 + "которую vivo спрятала из настроек.");
+    }
+
+    private void renderAwake() {
+        boolean on = KeepAwake.isOn(this);
+        LinearLayout c = ui.card(page, 0);
+        masterSwitch(c, "Не гасить экран", null, 0, on, v -> {
+            if (!KeepAwake.canSwitch(this)) {
+                explainKeepAwake();
+                render();
+                return;
+            }
+            background(() -> KeepAwake.set(this, v));
+        });
+        ui.footnote(page, "Экран не гаснет сам, пока функция включена: удобно для рецепта, "
+                + "схемы или чтения. Кнопка питания гасит его как обычно.");
+        ui.footnote(page, "После перезагрузки выключается сама. Есть плитка «Не гасить экран» для шторки.");
+    }
+
+    private void explainKeepAwake() {
+        guide("Разрешите изменять настройки",
+                "Откроется экран Android. Включите переключатель «Разрешить изменение системных "
+                        + "настроек» для Origin Toolbox и вернитесь сюда.",
+                "Открыть", () -> {
+                    if (!Setup.open(this, KeepAwake.permissionIntent(this))) toast("Не удалось открыть настройки");
+                });
+    }
+
+    private void renderAbout() {
+        DeviceInfo.Battery b = DeviceInfo.battery(this);
+        ui.section(page, "Аккумулятор");
+        LinearLayout bat = ui.card(page, 0);
+        infoRow(bat, "Циклы зарядки", b.cycles >= 0 ? String.valueOf(b.cycles) : "Нет данных");
+        infoRow(bat, "Состояние", DeviceInfo.health(b.health));
+        if (b.level >= 0) {
+            String st = DeviceInfo.status(b.status);
+            infoRow(bat, "Заряд", b.level + "%" + (st != null ? ", " + st : ""));
+        }
+        if (!Float.isNaN(b.tempC)) infoRow(bat, "Температура", DeviceInfo.one(b.tempC) + " °C");
+        if (!Float.isNaN(b.volts)) infoRow(bat, "Напряжение", DeviceInfo.one(b.volts) + " В");
+
+        ui.section(page, "Память");
+        LinearLayout mem = ui.card(page, 0);
+        long[] ram = DeviceInfo.ram(this);
+        infoRow(mem, "Оперативная", DeviceInfo.ramBox(ram[0]), "Свободно " + DeviceInfo.ramFree(ram[1]));
+        long[] st = DeviceInfo.storage(this);
+        infoRow(mem, "Накопитель", DeviceInfo.gb(st[0]), "Свободно " + DeviceInfo.gb(st[1]));
+
+        ui.section(page, "Экран и система");
+        LinearLayout scr = ui.card(page, 0);
+        float[] d = DeviceInfo.display(this);
+        if (d[0] > 0) infoRow(scr, "Разрешение", Math.round(d[1]) + " × " + Math.round(d[0]));
+        infoRow(scr, "Частота обновления", "до " + DeviceInfo.hz(d[2]),
+                "Сейчас " + DeviceInfo.hz(d[3]));
+        infoRow(scr, "Android", Build.VERSION.RELEASE);
+
+        ui.footnote(page, "Циклы зарядки считает сам телефон. Новый телефон может показать "
+                + "несколько циклов после заводской проверки.");
+    }
+
+    private void infoRow(LinearLayout card, String title, String value) {
+        infoRow(card, title, value, null);
+    }
+
+    private void infoRow(LinearLayout card, String title, String value, String sub) {
+        ui.addRow(card, ui.row(null, 0, title, sub, ui.sub, ui.value(value, ui.value), false), null);
     }
 
     private void explainSeconds() {
