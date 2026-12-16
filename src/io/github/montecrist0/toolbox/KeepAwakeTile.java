@@ -9,7 +9,18 @@ import android.service.quicksettings.TileService;
 /** "Не гасить экран" tile for the shade. */
 public class KeepAwakeTile extends TileService {
     @Override
+    public void onTileAdded() {
+        Tiles.mark(this, Tiles.AWAKE, true);
+    }
+
+    @Override
+    public void onTileRemoved() {
+        Tiles.mark(this, Tiles.AWAKE, false);
+    }
+
+    @Override
     public void onStartListening() {
+        Tiles.mark(this, Tiles.AWAKE, true);
         update();
     }
 

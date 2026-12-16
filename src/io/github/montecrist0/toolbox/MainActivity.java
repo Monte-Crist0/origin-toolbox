@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
     /** Set by the double-press notifications: "power_vivo" or "power_pick". */
     static final String EXTRA_FIX = "fix_what";
 
-    private enum Screen { HOME, SETUP, HISTORY, REPORT, APPS, SPEED, CTS, POWER, ADS, NOTIF, ICON, SECONDS, AWAKE, ABOUT }
+    private enum Screen { HOME, SETUP, HISTORY, REPORT, APPS, SPEED, CTS, POWER, ADS, NOTIF, ICON, SECONDS, ABOUT, SETTINGS }
 
 
     /** One worker thread, so checks run in the order they were asked for. */
@@ -64,6 +64,11 @@ public class MainActivity extends Activity {
     private LinearLayout page;
     private GlassHeader header;
     private View back;
+    /** Home's settings button, top right. */
+    private View gear;
+    /** Home's two tabs: 0 features, 1 tiles for the shade. Kept across renders so it can animate. */
+    private GlassTabs tabs;
+    private int homeTab;
     private TextView headerTitle;
     private View bigTitle;
     /** Home's large title, drawn over the header so it can shrink into it while scrolling. */
@@ -123,6 +128,17 @@ public class MainActivity extends Activity {
         homeTitle.setAlpha(0);
         root.addView(homeTitle, new FrameLayout.LayoutParams(-2, -2));
         buildSearch(root);
+        tabs = new GlassTabs(ui, scroll, page, new String[]{"Функции", "Плитки"},
+                new int[]{Res.drawable(this, "ic_tab_features"), Res.drawable(this, "ic_tab_tiles")}, homeTab);
+        tabs.setListener(i -> {
+            homeTab = i;
+            render();
+            scroll.post(() -> {
+                scroll.scrollTo(0, 0);
+                updateGlass();
+            });
+        });
+        root.addView(tabs, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START));
         setContentView(root);
 
         root.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -264,7 +280,7 @@ public class MainActivity extends Activity {
             case NOTIF: renderNotif(); break;
             case ICON: renderIcons(); break;
             case SECONDS: renderSeconds(); break;
-            case AWAKE: renderAwake(); break;
+            case SETTINGS: renderSettings(); break;
             case ABOUT: renderAbout(); break;
             default: renderHome(); break;
         }
@@ -295,6 +311,20 @@ public class MainActivity extends Activity {
         headerTitle.setSingleLine(true);
         headerTitle.setEllipsize(TextUtils.TruncateAt.END);
         bar.addView(headerTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        FrameLayout g = new FrameLayout(this);
+        g.setBackground(ui.ripple(ui.glass(ui.dp(22))));
+        ImageView gi = new ImageView(this);
+        gi.setImageResource(Res.drawable(this, "ic_settings"));
+        gi.setColorFilter(ui.heading);
+        FrameLayout.LayoutParams gp = new FrameLayout.LayoutParams(ui.dp(24), ui.dp(24), Gravity.CENTER);
+        g.addView(gi, gp);
+        g.setOnClickListener(v -> show(Screen.SETTINGS));
+        g.setContentDescription("Настройки");
+        if (Build.VERSION.SDK_INT >= 28 && !ui.dark) g.setElevation(ui.dp(1));
+        gear = g;
+        LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(ui.dp(44), ui.dp(44));
+        gl.leftMargin = ui.dp(14);
+        bar.addView(g, gl);
         bar.setPadding(ui.dp(22), 0, ui.dp(22), 0);
         FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(-1, ui.dp(44), Gravity.BOTTOM);
         p.bottomMargin = ui.dp(6 + GlassHeader.FADE_DP);
@@ -313,11 +343,21 @@ public class MainActivity extends Activity {
         }
         boolean home = screen == Screen.HOME;
         back.setVisibility(home ? View.GONE : View.VISIBLE);
+        gear.setVisibility(home ? View.VISIBLE : View.GONE);
         headerTitle.setText(titleOf(screen));
         homeTitle.setVisibility(home ? View.VISIBLE : View.GONE);
         int top = home ? insetTop + ui.dp(56) : headerHeight() - ui.dp(GlassHeader.FADE_DP - 4);
         boolean apps = screen == Screen.APPS;
         searchBar.setVisibility(apps ? View.VISIBLE : View.GONE);
+        tabs.setVisibility(home ? View.VISIBLE : View.GONE);
+        FrameLayout.LayoutParams tp = (FrameLayout.LayoutParams) tabs.getLayoutParams();
+        // The view keeps room around the bar for the swollen lens; place the bar itself.
+        int bm = insetBottom + ui.dp(10) - tabs.marginY(), lm = ui.dp(16) - tabs.marginX();
+        if (tp.bottomMargin != bm || tp.leftMargin != lm) {
+            tp.bottomMargin = bm;
+            tp.leftMargin = lm;
+            tabs.setLayoutParams(tp);
+        }
         FrameLayout.LayoutParams sp = (FrameLayout.LayoutParams) searchBar.getLayoutParams();
         int sb = Math.max(insetBottom, insetIme) + ui.dp(12);
         if (sp.bottomMargin != sb) {
@@ -325,12 +365,17 @@ public class MainActivity extends Activity {
             searchBar.setLayoutParams(sp);
         }
         page.setPadding(ui.dp(24), top, ui.dp(24),
-                (apps ? Math.max(insetBottom, insetIme) + ui.dp(84) : insetBottom + ui.dp(36)));
+                (apps ? Math.max(insetBottom, insetIme) + ui.dp(84)
+                        : insetBottom + ui.dp(home ? 100 : 36)));
         updateGlass();
     }
 
     private static Screen parentOf(Screen s) {
-        return s == Screen.APPS ? Screen.POWER : Screen.HOME;
+        switch (s) {
+            case APPS: return Screen.POWER;
+            case ICON: case REPORT: case HISTORY: return Screen.SETTINGS;
+            default: return Screen.HOME;
+        }
     }
 
     private static String titleOf(Screen s) {
@@ -346,7 +391,7 @@ public class MainActivity extends Activity {
             case NOTIF: return "История уведомлений";
             case ICON: return "Значок приложения";
             case SECONDS: return "Секунды в часах";
-            case AWAKE: return "Не гасить экран";
+            case SETTINGS: return "Настройки";
             case ABOUT: return "О телефоне";
             default: return "Origin Toolbox";
         }
@@ -356,6 +401,7 @@ public class MainActivity extends Activity {
     private void updateGlass() {
         int y = scroll.getScrollY();
         if (back != null && back.getVisibility() == View.VISIBLE) back.invalidate();
+        if (tabs != null && tabs.getVisibility() == View.VISIBLE) tabs.invalidate();
         if (screen == Screen.HOME) {
             // Large title: moves with the page and shrinks into the header, then stays there
             headerTitle.setAlpha(0);
@@ -389,6 +435,11 @@ public class MainActivity extends Activity {
         title.setVisibility(View.INVISIBLE);
         page.addView(title);
         bigTitle = title;
+
+        if (homeTab == 1) {
+            renderTiles();
+            return;
+        }
 
         boolean canWrite = Perms.canWriteSettings(this);
         int left = Setup.remaining(this);
@@ -452,9 +503,6 @@ public class MainActivity extends Activity {
             feature(ctl, getDrawable(Res.drawable(this, "ic_seconds")), "Секунды в часах",
                     secOn ? "Вкл" : "Выкл", ui.value, secOn, Screen.SECONDS);
         }
-        boolean awake = KeepAwake.isOn(this);
-        feature(ctl, getDrawable(Res.drawable(this, "ic_keepawake")), "Не гасить экран",
-                awake ? "Вкл" : "Выкл", ui.value, awake, Screen.AWAKE);
 
         ui.section(page, "Реклама и уведомления");
         LinearLayout quiet = ui.card(page, 0);
@@ -465,25 +513,9 @@ public class MainActivity extends Activity {
         feature(quiet, getDrawable(Res.drawable(this, "ic_notif_history")), "История уведомлений",
                 nhOn ? "Вкл" : "Выкл", ui.value, nhOn, Screen.NOTIF);
 
-        // Secondary
-        ui.section(page, "Система");
-        LinearLayout more = ui.card(page, 0);
-        ui.addRow(more, ui.row(null, 0, "О телефоне", null, 0, null, true), v -> show(Screen.ABOUT));
-        SettingsWatch.Report rep = SettingsWatch.loadReport(this);
-        String upd;
-        if (rep == null) {
-            upd = "Пока не было";
-        } else {
-            upd = new SimpleDateFormat("d MMM", RU).format(new Date(rep.time)).replace(".", "");
-        }
-        ui.addRow(more, ui.row(null, 0, "Значок приложения", null, 0,
-                ui.value(AppIcons.name(AppIcons.current(this)), ui.value), true), v -> show(Screen.ICON));
-        ui.addRow(more, ui.row(null, 0, "Обновления системы", null, 0, ui.value(upd, ui.value), true),
-                v -> show(Screen.REPORT));
-        ui.addRow(more, ui.row(null, 0, "История", null, 0, null, true), v -> show(Screen.HISTORY));
-        ui.addRow(more, ui.row(null, 0, "Настройка", null, 0,
-                ui.value(left == 0 ? "Готово" : (total() - left) + " из " + total(),
-                        left == 0 ? ui.value : ui.amber), true), v -> show(Screen.SETUP));
+        ui.section(page, "Телефон");
+        LinearLayout phone = ui.card(page, 0);
+        feature(phone, getDrawable(Res.drawable(this, "ic_about")), "О телефоне", "", ui.value, true, Screen.ABOUT);
 
         TextView ver = ui.label("Origin Toolbox " + version(), 13, ui.section, false);
         ver.setGravity(Gravity.CENTER);
@@ -671,10 +703,11 @@ public class MainActivity extends Activity {
                 + "которую vivo спрятала из настроек.");
     }
 
-    private void renderAwake() {
-        boolean on = KeepAwake.isOn(this);
+    /** Home, second tab: the shade tiles, and "Не гасить экран", which lives mostly as a tile. */
+    private void renderTiles() {
+        ui.section(page, "Не гасить экран");
         LinearLayout c = ui.card(page, 0);
-        masterSwitch(c, "Не гасить экран", null, 0, on, v -> {
+        masterSwitch(c, "Не гасить экран", null, 0, KeepAwake.isOn(this), v -> {
             if (!KeepAwake.canSwitch(this)) {
                 explainKeepAwake();
                 render();
@@ -683,8 +716,45 @@ public class MainActivity extends Activity {
             background(() -> KeepAwake.set(this, v));
         });
         ui.footnote(page, "Экран не гаснет сам, пока функция включена: удобно для рецепта, "
-                + "схемы или чтения. Кнопка питания гасит его как обычно.");
-        ui.footnote(page, "После перезагрузки выключается сама. Есть плитка «Не гасить экран» для шторки.");
+                + "схемы или чтения. Кнопка питания гасит его как обычно. После перезагрузки "
+                + "выключается сама.");
+
+        ui.section(page, "Плитки в шторке");
+        LinearLayout t = ui.card(page, 0);
+        tileRow(t, googleIcon(), "Circle to Search", TriggerTile.class, Tiles.CTS, "ic_tile");
+        tileRow(t, getDrawable(Res.drawable(this, "ic_adblock")), "Без рекламы", AdBlockTile.class,
+                Tiles.ADS, "ic_tile_adblock");
+        tileRow(t, getDrawable(Res.drawable(this, "ic_keepawake")), "Не гасить экран", KeepAwakeTile.class,
+                Tiles.AWAKE, "ic_tile_keepawake");
+        ui.footnote(page, Tiles.canRequest()
+                ? "Плитки работают прямо из шторки, не открывая Origin Toolbox."
+                : "Добавьте плитки вручную: откройте шторку, нажмите карандаш и перетащите их.");
+    }
+
+    private void tileRow(LinearLayout card, Drawable icon, String title, Class<?> service, String key,
+                         String tileIcon) {
+        boolean added = Tiles.added(this, key);
+        View trailing = added ? ui.value("В шторке", ui.value)
+                : Tiles.canRequest() ? ui.value("Добавить", ui.accent) : null;
+        ui.addRow(card, ui.row(icon, 36, title, null, 0, trailing, false),
+                added || !Tiles.canRequest() ? null
+                        : v -> Tiles.request(this, service, key, title, Res.drawable(this, tileIcon), this::render));
+    }
+
+    private void renderSettings() {
+        int left = Setup.remaining(this);
+        LinearLayout more = ui.card(page, 0);
+        SettingsWatch.Report rep = SettingsWatch.loadReport(this);
+        String upd = rep == null ? "Пока не было"
+                : new SimpleDateFormat("d MMM", RU).format(new Date(rep.time)).replace(".", "");
+        ui.addRow(more, ui.row(null, 0, "Значок приложения", null, 0,
+                ui.value(AppIcons.name(AppIcons.current(this)), ui.value), true), v -> show(Screen.ICON));
+        ui.addRow(more, ui.row(null, 0, "Обновления системы", null, 0, ui.value(upd, ui.value), true),
+                v -> show(Screen.REPORT));
+        ui.addRow(more, ui.row(null, 0, "История", null, 0, null, true), v -> show(Screen.HISTORY));
+        ui.addRow(more, ui.row(null, 0, "Настройка", null, 0,
+                ui.value(left == 0 ? "Готово" : (total() - left) + " из " + total(),
+                        left == 0 ? ui.value : ui.amber), true), v -> show(Screen.SETUP));
     }
 
     private void explainKeepAwake() {
@@ -697,35 +767,65 @@ public class MainActivity extends Activity {
     }
 
     private void renderAbout() {
+        ui.section(page, "Устройство");
+        LinearLayout dev = ui.card(page, 0);
+        infoRow(dev, "Модель", DeviceInfo.model());
+        String os = DeviceInfo.osName();
+        infoRow(dev, "Система", os != null ? os : "Android " + Build.VERSION.RELEASE,
+                os != null ? "Android " + Build.VERSION.RELEASE : null);
+        infoRow(dev, "Патч безопасности", DeviceInfo.patch());
+        infoRow(dev, "Без перезагрузки", DeviceInfo.uptime());
+
         DeviceInfo.Battery b = DeviceInfo.battery(this);
         ui.section(page, "Аккумулятор");
         LinearLayout bat = ui.card(page, 0);
-        infoRow(bat, "Циклы зарядки", b.cycles >= 0 ? String.valueOf(b.cycles) : "Нет данных");
-        infoRow(bat, "Состояние", DeviceInfo.health(b.health));
+        int design = DeviceInfo.designMah(this);
+        int full = DeviceInfo.fullMah(this, b);
+        if (design > 0 && full > 0) {
+            int pct = Math.min(100, Math.round(full * 100f / design));
+            DeviceInfo.Grade g = DeviceInfo.gradeByHealth(pct);
+            infoRow(bat, "Состояние", g.word + " · " + pct + "\u00A0%", null, bandColor(g.band));
+        } else if (b.cycles >= 0) {
+            DeviceInfo.Grade g = DeviceInfo.gradeByCycles(b.cycles);
+            infoRow(bat, "Состояние", g.word, "По числу циклов", bandColor(g.band));
+        }
+        if (design > 0) {
+            // Today's capacity only when it is visibly below the design one.
+            infoRow(bat, "Ёмкость", design + " мА·ч",
+                    full > 0 && full < design * 0.99f ? "Сейчас около " + full + " мА·ч" : null);
+        }
+        if (b.cycles >= 0) infoRow(bat, "Циклы зарядки", String.valueOf(b.cycles));
         if (b.level >= 0) {
             String st = DeviceInfo.status(b.status);
-            infoRow(bat, "Заряд", b.level + "%" + (st != null ? ", " + st : ""));
+            infoRow(bat, "Заряд", b.level + "\u00A0%" + (st != null ? ", " + st : ""));
         }
         if (!Float.isNaN(b.tempC)) infoRow(bat, "Температура", DeviceInfo.one(b.tempC) + " °C");
         if (!Float.isNaN(b.volts)) infoRow(bat, "Напряжение", DeviceInfo.one(b.volts) + " В");
 
-        ui.section(page, "Память");
+        ui.section(page, "Процессор и память");
         LinearLayout mem = ui.card(page, 0);
+        String chip = DeviceInfo.chip();
+        if (chip != null) infoRow(mem, "Процессор", chip);
+        infoRow(mem, "Ядра", DeviceInfo.cores());
         long[] ram = DeviceInfo.ram(this);
         infoRow(mem, "Оперативная", DeviceInfo.ramBox(ram[0]), "Свободно " + DeviceInfo.ramFree(ram[1]));
         long[] st = DeviceInfo.storage(this);
         infoRow(mem, "Накопитель", DeviceInfo.gb(st[0]), "Свободно " + DeviceInfo.gb(st[1]));
 
-        ui.section(page, "Экран и система");
+        ui.section(page, "Экран");
         LinearLayout scr = ui.card(page, 0);
         float[] d = DeviceInfo.display(this);
         if (d[0] > 0) infoRow(scr, "Разрешение", Math.round(d[1]) + " × " + Math.round(d[0]));
-        infoRow(scr, "Частота обновления", "до " + DeviceInfo.hz(d[2]),
-                "Сейчас " + DeviceInfo.hz(d[3]));
-        infoRow(scr, "Android", Build.VERSION.RELEASE);
+        infoRow(scr, "Частота обновления", "до " + DeviceInfo.hz(d[2]), "Сейчас " + DeviceInfo.hz(d[3]));
+    }
 
-        ui.footnote(page, "Циклы зарядки считает сам телефон. Новый телефон может показать "
-                + "несколько циклов после заводской проверки.");
+    private int bandColor(int band) {
+        switch (band) {
+            case 0: return ui.dark ? 0xFF81C995 : 0xFF1E8E3E;
+            case 2: return ui.amber;
+            case 3: return ui.dark ? 0xFFF28B82 : 0xFFD93025;
+            default: return ui.value;
+        }
     }
 
     private void infoRow(LinearLayout card, String title, String value) {
@@ -733,7 +833,11 @@ public class MainActivity extends Activity {
     }
 
     private void infoRow(LinearLayout card, String title, String value, String sub) {
-        ui.addRow(card, ui.row(null, 0, title, sub, ui.sub, ui.value(value, ui.value), false), null);
+        infoRow(card, title, value, sub, ui.value);
+    }
+
+    private void infoRow(LinearLayout card, String title, String value, String sub, int valueColor) {
+        ui.addRow(card, ui.row(null, 0, title, sub, ui.sub, ui.value(value, valueColor), false), null);
     }
 
     private void explainSeconds() {

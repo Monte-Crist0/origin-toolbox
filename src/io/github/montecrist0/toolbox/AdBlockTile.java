@@ -12,7 +12,18 @@ import android.widget.Toast;
 /** "Без рекламы" tile: switches ad blocking from the shade. */
 public class AdBlockTile extends TileService {
     @Override
+    public void onTileAdded() {
+        Tiles.mark(this, Tiles.ADS, true);
+    }
+
+    @Override
+    public void onTileRemoved() {
+        Tiles.mark(this, Tiles.ADS, false);
+    }
+
+    @Override
     public void onStartListening() {
+        Tiles.mark(this, Tiles.ADS, true);
         update();
     }
 
