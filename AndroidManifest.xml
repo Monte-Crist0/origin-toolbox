@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.montecrist0.toolbox"
-    android:versionCode="32"
-    android:versionName="4.3">
+    android:versionCode="33"
+    android:versionName="4.4">
 
     <!-- Optional, granted once over adb; enables full auto-repair:
          pm grant io.github.montecrist0.toolbox android.permission.WRITE_SECURE_SETTINGS
@@ -19,6 +19,9 @@
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
     <!-- Hint mode: keeps the app awake while the user is in the assistant picker. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- "С последней зарядки": screen time and apps on screen. The person allows it in
+         Settings (usage access); without it only the battery level is shown. -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
 
     <!-- Lets setup see whether the Google app is installed (package visibility, Android 11+). -->
     <queries>

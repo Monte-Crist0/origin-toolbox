@@ -192,6 +192,12 @@ final class DeviceInfo {
         return v.get(v.size() / 2);
     }
 
+    /**
+     * Health from the estimate at or above this is shown without a number: the estimate is
+     * off by a few percent, so 98 % would claim wear the battery may not have.
+     */
+    static final int WEAR_VISIBLE_PCT = 95;
+
     /** A grade: the word and the colour band (0 green, 1 neutral, 2 amber, 3 red). */
     static final class Grade {
         final String word;

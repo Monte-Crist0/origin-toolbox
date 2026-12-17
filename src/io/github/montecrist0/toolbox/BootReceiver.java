@@ -12,6 +12,7 @@ public class BootReceiver extends BroadcastReceiver {
         new Thread(() -> {
             try {
                 if (boot) KeepAwake.onBoot(context);
+                BatteryLog.record(context);
                 // After a boot always rebind the assistant: it can be dead even when the
                 // settings were already corrected.
                 Checks.runAll(context, boot ? "загрузка" : "обновление приложения", boot);
