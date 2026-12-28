@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
     /** Set by the double-press notifications: "power_vivo" or "power_pick". */
     static final String EXTRA_FIX = "fix_what";
 
-    private enum Screen { HOME, SETUP, HISTORY, REPORT, APPS, SPEED, CTS, POWER, ADS, NOTIF, ICON, SECONDS, ABOUT, SETTINGS, BATTERY }
+    private enum Screen { HOME, SETUP, HISTORY, REPORT, APPS, SPEED, AI, POWER, ADS, NOTIF, ICON, SECONDS, ABOUT, SETTINGS }
 
 
     /** One worker thread, so checks run in the order they were asked for. */
@@ -73,6 +73,7 @@ public class MainActivity extends Activity {
     private View bigTitle;
     /** Home's large title, drawn over the header so it can shrink into it while scrolling. */
     private TextView homeTitle;
+    private long resumedAt;
     private final long startedAt = SystemClock.elapsedRealtime();
     private int insetTop, insetBottom, insetIme;
     /** The app picker's floating search bar (vivo puts search in a glass pill at the bottom). */
@@ -85,11 +86,6 @@ public class MainActivity extends Activity {
     /** Apps the double press can open, loaded once in the background; null until then. */
     private volatile List<AppItem> apps;
     private Drawable googleIcon;
-    /** «Батарея» (since the last charge), worked out in the background; ready once batteryReady. */
-    private volatile BatteryLog.Report battery;
-    private volatile boolean batteryReady, batteryLoading;
-    /** Where back goes from the battery screen: home or "О телефоне". */
-    private Screen batteryFrom = Screen.HOME;
 
     private static final class AppItem {
         final String pkg;
@@ -181,16 +177,12 @@ public class MainActivity extends Activity {
     //   --ez simulate_update true  treat the next settings check as the first after an OTA
     //   --ez reset_watch true      forget the settings snapshot
     //   --ez hint_update true      hint mode: pretend the system was just updated
-    //   --ez battery_demo true     «Батарея» with made-up data, until the app restarts
-    //   --ez battery_reset true    forget the recorded battery history
     private void handleIntent(Intent intent) {
         boolean fix = intent.getBooleanExtra("fix", false);
         boolean simulate = intent.getBooleanExtra("simulate_update", false);
         boolean reset = intent.getBooleanExtra("reset_watch", false);
         boolean hintUpdate = intent.getBooleanExtra("hint_update", false);
         boolean picker = intent.getBooleanExtra(EXTRA_OPEN_PICKER, false);
-        boolean batteryDemo = intent.getBooleanExtra("battery_demo", false);
-        boolean batteryReset = intent.getBooleanExtra("battery_reset", false);
         String fixWhat = intent.getStringExtra(EXTRA_FIX);
         String tileMode = intent.getStringExtra("tile_mode");
         if (tileMode != null) {
@@ -198,18 +190,10 @@ public class MainActivity extends Activity {
             Setup.prefs(this).edit().putString("tile_mode", tileMode).apply(); // "activity" = old way
         }
         for (String k : new String[]{"fix", "simulate_update", "reset_watch", "hint_update",
-                "battery_demo", "battery_reset",
                 EXTRA_OPEN_PICKER, EXTRA_FIX}) {
             intent.removeExtra(k);
         }
         if (reset) background(() -> SettingsWatch.reset(this));
-        if (batteryDemo || batteryReset) {
-            BatteryLog.demo = batteryDemo;
-            if (batteryReset) background(() -> BatteryLog.reset(this));
-            batteryReady = false;
-            batteryFrom = Screen.HOME;
-            show(Screen.BATTERY);
-        }
         if (fix) background(() -> AssistantGuard.run(this, "вручную", true));
         if (simulate) background(() -> SettingsWatch.check(this, true));
         if (hintUpdate) background(() -> {
@@ -225,6 +209,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumedAt = SystemClock.elapsedRealtime();
         if (AssistantHint.justFixed) {
             AssistantHint.justFixed = false;
             toast("Готово, Circle to Search снова работает");
@@ -233,10 +218,7 @@ public class MainActivity extends Activity {
         if (SystemClock.elapsedRealtime() - AssistantHint.pickerOpenedAt > 2000) {
             PickerWatch.stop(this);
         }
-        batteryReady = false;
-        WORKER.execute(() -> BatteryLog.record(this)); // before the report, which is queued next
         render();
-        watchPower(true);
         // Take a settings snapshot right away, so an update is noticed even before the
         // first hourly check.
         background(() -> {
@@ -263,60 +245,6 @@ public class MainActivity extends Activity {
 
     void refresh() {
         runOnUiThread(this::render);
-    }
-
-    @Override
-    protected void onPause() {
-        watchPower(false);
-        super.onPause();
-    }
-
-    // While the app is open, plugging in or out (and each percent) shows at once: the battery
-    // broadcast reaches a receiver registered here, unlike the manifest ones vivo holds back.
-    private int lastPlug = -1, lastLevel = -1, lastStatus = -1;
-    private boolean watching;
-    private final android.content.BroadcastReceiver power = new android.content.BroadcastReceiver() {
-        @Override
-        public void onReceive(android.content.Context c, android.content.Intent i) {
-            int plug = i.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0 ? 1 : 0;
-            int level = i.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
-            int status = i.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, 0);
-            boolean first = lastPlug < 0;
-            boolean changed = plug != lastPlug || level != lastLevel || status != lastStatus;
-            lastPlug = plug;
-            lastLevel = level;
-            lastStatus = status;
-            if (first || !changed) return; // the sticky value on registering is what onResume read
-            WORKER.execute(() -> {
-                BatteryLog.record(MainActivity.this, plug == 1);
-                BatteryLog.Report rep;
-                try {
-                    rep = BatteryLog.report(MainActivity.this);
-                } catch (Exception e) {
-                    rep = null;
-                }
-                BatteryLog.Report fresh = rep;
-                runOnUiThread(() -> {
-                    battery = fresh;
-                    batteryReady = true;
-                    if (screen == Screen.BATTERY || screen == Screen.HOME || screen == Screen.ABOUT) render();
-                });
-            });
-        }
-    };
-
-    private void watchPower(boolean on) {
-        if (on == watching) return;
-        watching = on;
-        if (on) {
-            lastPlug = lastLevel = lastStatus = -1;
-            registerReceiver(power, new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
-        } else {
-            try {
-                unregisterReceiver(power);
-            } catch (Exception ignored) {
-            }
-        }
     }
 
     private void background(Runnable work) {
@@ -348,7 +276,7 @@ public class MainActivity extends Activity {
             case REPORT: renderReport(); break;
             case APPS: renderApps(); break;
             case SPEED: renderSpeed(); break;
-            case CTS: renderCts(); break;
+            case AI: renderAi(); break;
             case POWER: renderPower(); break;
             case ADS: renderAds(); break;
             case NOTIF: renderNotif(); break;
@@ -356,7 +284,6 @@ public class MainActivity extends Activity {
             case SECONDS: renderSeconds(); break;
             case SETTINGS: renderSettings(); break;
             case ABOUT: renderAbout(); break;
-            case BATTERY: renderBattery(); break;
             default: renderHome(); break;
         }
         layoutChrome();
@@ -447,7 +374,6 @@ public class MainActivity extends Activity {
 
     private Screen parentOf(Screen s) {
         switch (s) {
-            case BATTERY: return batteryFrom;
             case APPS: return Screen.POWER;
             case ICON: case REPORT: case HISTORY: return Screen.SETTINGS;
             default: return Screen.HOME;
@@ -461,7 +387,7 @@ public class MainActivity extends Activity {
             case REPORT: return "Обновления системы";
             case APPS: return "Что открывать";
             case SPEED: return "Скорость анимации";
-            case CTS: return "Circle to Search";
+            case AI: return "AI";
             case POWER: return "Двойное нажатие";
             case ADS: return "Без рекламы";
             case NOTIF: return "История уведомлений";
@@ -469,7 +395,6 @@ public class MainActivity extends Activity {
             case SECONDS: return "Секунды в часах";
             case SETTINGS: return "Настройки";
             case ABOUT: return "О телефоне";
-            case BATTERY: return "Батарея";
             default: return "Origin Toolbox";
         }
     }
@@ -529,12 +454,10 @@ public class MainActivity extends Activity {
             page.postDelayed(() -> { if (screen == Screen.HOME) render(); }, 1500);
             if (!Setup.isDone(this, Setup.STEPS[2])) left--;
         }
-        String ctsProblem = left > 0 ? null : canWrite
-                ? (AssistantGuard.needsFix(this) ? "fix" : null)
-                : AssistantHint.problem(this);
-        if (settling) ctsProblem = null;
+        boolean ctsProblem = left == 0 && !settling && ctsBroken();
+        boolean holdProblem = Hold.needsAttention(this);
         PowerCamera.State power = PowerCamera.state(this);
-        boolean attention = left > 0 || ctsProblem != null
+        boolean attention = left > 0 || ctsProblem || holdProblem
                 || power == PowerCamera.State.VIVO_OFF || power == PowerCamera.State.NOT_CHOSEN;
 
         if (attention) {
@@ -546,21 +469,13 @@ public class MainActivity extends Activity {
 
         // One row per feature: state on the right, its own screen behind the chevron
         ui.section(page, "Главное");
-        LinearLayout cts = ui.card(page, 0);
-        if (left > 0) {
-            ui.addRow(cts, ui.row(googleIcon(), 36, "Circle to Search",
-                    "Осталось " + plural(left, "шаг", "шага", "шагов") + " настройки", ui.amber,
-                    ui.value("Продолжить", ui.accent), true), v -> show(Screen.SETUP));
-        } else if (ctsProblem != null) {
-            ui.addRow(cts, ui.row(googleIcon(), 36, "Circle to Search",
-                    "Отключился после обновления", ui.amber,
-                    ui.value("Подключить", ui.accent), true), v -> {
-                if (canWrite) background(() -> AssistantGuard.run(this, "вручную", true));
-                else explainReconnect();
-            });
-        } else {
-            feature(cts, googleIcon(), "Circle to Search", "Вкл", ui.value, true, Screen.CTS);
-        }
+        LinearLayout main = ui.card(page, 0);
+        String aiSub = left > 0 ? "Осталось " + plural(left, "шаг", "шага", "шагов") + " настройки"
+                : ctsProblem ? "Circle to Search отключился после обновления"
+                : holdProblem ? "Удержание нужно настроить" : null;
+        ui.addRow(main, ui.row(googleIcon(), 36, "AI", aiSub, ui.amber,
+                aiSub == null ? ui.value("Вкл", ui.value) : ui.value("Настроить", ui.accent), true),
+                v -> show(Screen.AI));
 
         ui.section(page, "Управление");
         LinearLayout ctl = ui.card(page, 0);
@@ -592,9 +507,6 @@ public class MainActivity extends Activity {
 
         ui.section(page, "Телефон");
         LinearLayout phone = ui.card(page, 0);
-        loadBattery();
-        feature(phone, getDrawable(Res.drawable(this, "ic_battery")), "Батарея",
-                batteryValue(), ui.value, true, Screen.BATTERY);
         feature(phone, getDrawable(Res.drawable(this, "ic_about")), "О телефоне", "", ui.value, true, Screen.ABOUT);
 
         TextView ver = ui.label("Origin Toolbox " + version(), 13, ui.section, false);
@@ -624,10 +536,7 @@ public class MainActivity extends Activity {
     private void feature(LinearLayout card, Drawable icon, String title, String state, int stateColor,
                          boolean on, Screen to) {
         Ui.Row r = ui.addRow(card, ui.row(icon, 36, title, null, 0, ui.value(state, stateColor), true),
-                v -> {
-                    if (to == Screen.BATTERY) batteryFrom = Screen.HOME;
-                    show(to);
-                });
+                v -> show(to));
         if (!on && r.icon != null) r.icon.setAlpha(0.4f);
     }
 
@@ -641,14 +550,37 @@ public class MainActivity extends Activity {
 
     // ---- feature screens --------------------------------------------------------------------
 
-    private void renderCts() {
+    private boolean ctsBroken() {
+        return Perms.canWriteSettings(this) ? AssistantGuard.needsFix(this)
+                : AssistantHint.problem(this) != null;
+    }
+
+    /** Everything that opens Google's AI: Circle to Search and the two holds. */
+    private void renderAi() {
+        int left = Setup.remaining(this);
+        ui.section(page, "Circle to Search");
         LinearLayout c = ui.card(page, 0);
-        ui.addRow(c, accentRow("Попробовать"), v -> {
-            String err = Cts.trigger(this);
-            if (err != null) toast(err);
-        });
-        ui.footnote(page, "Обведите что угодно на экране – Google найдёт это. Запуск плиткой "
-                + "в шторке или долгим нажатием на значок Origin Toolbox.");
+        if (left > 0) {
+            ui.addRow(c, ui.row(null, 0, "Настройка",
+                    "Осталось " + plural(left, "шаг", "шага", "шагов"), ui.amber,
+                    ui.value("Продолжить", ui.accent), true), v -> show(Screen.SETUP));
+        } else if (ctsBroken()) {
+            ui.addRow(c, ui.row(null, 0, "Circle to Search", "Отключился после обновления", ui.amber,
+                    ui.value("Подключить", ui.accent), true), v -> {
+                if (Perms.canWriteSettings(this)) {
+                    background(() -> AssistantGuard.run(this, "вручную", true));
+                } else {
+                    explainReconnect();
+                }
+            });
+        }
+        if (Setup.isDone(this, Setup.STEPS[2])) {
+            ui.addRow(c, accentRow("Попробовать"), v -> {
+                String err = Cts.trigger(this);
+                if (err != null) toast(err);
+            });
+        }
+        renderHold();
     }
 
     private void renderPower() {
@@ -678,6 +610,109 @@ public class MainActivity extends Activity {
         ui.addRow(t, ui.row(targetIcon(), 36, PowerCamera.targetLabel(this),
                 camera ? "Без разблокировки" : "После разблокировки", ui.sub, null, true),
                 v -> show(Screen.APPS));
+    }
+
+    private void renderHold() {
+        Hold.Vivo vivo = Hold.vivo(this);
+        // Other makers' phones have no vivo assistant to replace
+        if (vivo == Hold.Vivo.MISSING && !"vivo".equalsIgnoreCase(android.os.Build.MANUFACTURER)) return;
+
+        ui.section(page, "Удержание");
+        LinearLayout c = ui.card(page, 0);
+        if (vivo == Hold.Vivo.MISSING) {
+            ui.addRow(c, ui.row(null, 0, "Удержание", "Нужен ассистент vivo (BlueLM Copilot), "
+                    + "на этом телефоне его нет", ui.amber, null, false), null);
+            return;
+        }
+        long shown = SystemClock.elapsedRealtime() - resumedAt;
+        boolean paused = Hold.isPaused(this, shown);
+        boolean on = paused || Hold.isOn(this);
+        if (paused) {
+            page.postDelayed(() -> { if (screen == Screen.AI) render(); }, Hold.VIVO_PAUSE_MS - shown + 50);
+        }
+        masterSwitch(c, "Удержание", null, 0, on, v -> {
+            if (!Perms.canWriteSettings(this)) {
+                Hold.expect(this, v);
+                explainHoldService(v);
+                render();
+                return;
+            }
+            background(() -> Hold.setOn(this, v));
+        });
+        if (!on) return;
+
+        if (vivo != Hold.Vivo.OK) {
+            boolean off = vivo == Hold.Vivo.DISABLED;
+            ui.addRow(c, ui.row(null, 0, "Ассистент vivo выключен", "Без него удержание не сработает",
+                    ui.amber, ui.value("Включить", ui.accent), true), v -> {
+                if (off) explainVivoDisabled(); else explainVivoAssistant(null);
+            });
+            return;
+        }
+        holdChoice("Кнопка питания", Hold.POWER, "Power Button Wake-up");
+        holdChoice("Полоска внизу экрана", Hold.BAR, "System navigation wakeup");
+    }
+
+    private void holdChoice(String title, String source, String vivoSwitch) {
+        ui.section(page, title);
+        LinearLayout c = ui.card(page, 0);
+        if (!Hold.vivoSwitchOn(this, source)) {
+            ui.addRow(c, ui.row(null, 0, "Выключено у vivo", null, 0,
+                    ui.value("Включить", ui.accent), true), v -> explainVivoAssistant(vivoSwitch))
+                    .title.setTextColor(ui.amber);
+            return;
+        }
+        String now = Hold.action(this, source);
+        for (String a : Hold.ACTIONS) {
+            boolean picked = a.equals(now);
+            Ui.Row r = ui.addRow(c, ui.row(null, 0, Hold.label(a), null, 0,
+                    picked ? ui.label("✓", 18, ui.accent, true) : null, false), v -> {
+                Hold.setAction(this, source, a);
+                render();
+            });
+            if (picked) r.title.setTextColor(ui.accent);
+        }
+    }
+
+    /**
+     * Without WRITE_SECURE_SETTINGS: Android's own accessibility list has the switch. Android
+     * blocks it at first for apps installed from a file.
+     */
+    private void explainHoldService(boolean on) {
+        guide(on ? "Включите удержание" : "Выключите удержание",
+                "Откроются «Спец. возможности» (Accessibility). В самом низу найдите "
+                        + "«Origin Toolbox: удержание» и "
+                        + (on ? "включите." : "выключите.")
+                        + (on ? " vivo покажет предупреждение, кнопка Allow (Разрешить) в нём "
+                        + "заработает через 10 секунд.\n\nЕсли Android ответит, что настройка ограничена (Restricted setting): "
+                        + "Настройки → Приложения → Origin Toolbox → ⋮ вверху справа → разрешите "
+                        + "ограниченные настройки (Allow restricted settings) и включите ещё раз." : ""),
+                "Открыть", () -> {
+                    if (!Setup.open(this, new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))) {
+                        toast("Не удалось открыть. Настройки → Accessibility.");
+                    }
+                });
+    }
+
+    /** @param name vivo's switch to turn on, or null for the assistant's main one */
+    private void explainVivoAssistant(String name) {
+        guide(name == null ? "Включите ассистента vivo" : "Включите у vivo",
+                "Откроется BlueLM Copilot. Нажмите ☰ слева вверху, откройте настройки и включите "
+                        + (name == null ? "самого ассистента." : "«" + name + "».")
+                        + " Если он сначала попросит согласие, примите его.",
+                "Открыть", () -> {
+                    Intent i = getPackageManager().getLaunchIntentForPackage(HoldService.VIVO);
+                    if (i == null || !Setup.open(this, i)) {
+                        toast("Не удалось открыть. Найдите BlueLM Copilot в настройках телефона.");
+                    }
+                });
+    }
+
+    private void explainVivoDisabled() {
+        guide("Включите ассистента vivo",
+                "Откроется страница приложения BlueLM Copilot. Нажмите Enable (Включить).",
+                "Открыть", () -> Setup.open(this, new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.parse("package:" + HoldService.VIVO))));
     }
 
     private void renderAds() {
@@ -852,54 +887,25 @@ public class MainActivity extends Activity {
     private void renderAbout() {
         ui.section(page, "Устройство");
         LinearLayout dev = ui.card(page, 0);
-        infoRow(dev, "Модель", DeviceInfo.model());
+        String model = DeviceInfo.model();
+        infoRow(dev, "Модель", model,
+                model.toLowerCase(RU).contains(Build.MODEL.toLowerCase(RU)) ? null : Build.MODEL);
         String os = DeviceInfo.osName();
         infoRow(dev, "Система", os != null ? os : "Android " + Build.VERSION.RELEASE,
                 os != null ? "Android " + Build.VERSION.RELEASE : null);
+        infoRow(dev, "Версия прошивки", DeviceInfo.firmware());
         infoRow(dev, "Патч безопасности", DeviceInfo.patch());
+        String kernel = DeviceInfo.kernel();
+        if (kernel != null) infoRow(dev, "Ядро Linux", kernel);
         infoRow(dev, "Без перезагрузки", DeviceInfo.uptime());
-
-        DeviceInfo.Battery b = DeviceInfo.battery(this);
-        ui.section(page, "Аккумулятор");
-        LinearLayout bat = ui.card(page, 0);
-        loadBattery();
-        ui.addRow(bat, ui.row(null, 0, "Батарея", null, 0, ui.value(batteryValue(), ui.value), true),
-                v -> {
-                    batteryFrom = Screen.ABOUT;
-                    show(Screen.BATTERY);
-                });
-        int design = DeviceInfo.designMah(this);
-        int full = DeviceInfo.fullMah(this, b);
-        if (design > 0 && full > 0) {
-            int pct = Math.min(100, Math.round(full * 100f / design));
-            DeviceInfo.Grade g = DeviceInfo.gradeByHealth(pct);
-            // The estimate is off by a few percent (the level on screen isn't the true charge), so
-            // a number is shown only once the wear is larger than that error.
-            infoRow(bat, "Состояние", pct >= DeviceInfo.WEAR_VISIBLE_PCT ? g.word
-                    : g.word + " · " + pct + "\u00A0%", null, bandColor(g.band));
-        } else if (b.cycles >= 0) {
-            DeviceInfo.Grade g = DeviceInfo.gradeByCycles(b.cycles);
-            infoRow(bat, "Состояние", g.word, "По числу циклов", bandColor(g.band));
-        }
-        if (design > 0) {
-            // Today's capacity only when the wear is larger than the estimate's error, as above.
-            infoRow(bat, "Ёмкость", design + " мА·ч",
-                    full > 0 && Math.round(full * 100f / design) < DeviceInfo.WEAR_VISIBLE_PCT
-                            ? "Сейчас около " + full + " мА·ч" : null);
-        }
-        if (b.cycles >= 0) infoRow(bat, "Циклы зарядки", String.valueOf(b.cycles));
-        if (b.level >= 0) {
-            String st = DeviceInfo.status(b.status);
-            infoRow(bat, "Заряд", b.level + "\u00A0%" + (st != null ? ", " + st : ""));
-        }
-        if (!Float.isNaN(b.tempC)) infoRow(bat, "Температура", DeviceInfo.one(b.tempC) + " °C");
-        if (!Float.isNaN(b.volts)) infoRow(bat, "Напряжение", DeviceInfo.one(b.volts) + " В");
 
         ui.section(page, "Процессор и память");
         LinearLayout mem = ui.card(page, 0);
         String chip = DeviceInfo.chip();
         if (chip != null) infoRow(mem, "Процессор", chip);
-        infoRow(mem, "Ядра", DeviceInfo.cores());
+        infoRow(mem, "Ядра", DeviceInfo.cores(), DeviceInfo.clusters());
+        String gpu = DeviceInfo.gpu();
+        if (gpu != null) infoRow(mem, "Графика", gpu);
         long[] ram = DeviceInfo.ram(this);
         infoRow(mem, "Оперативная", DeviceInfo.ramBox(ram[0]), "Свободно " + DeviceInfo.ramFree(ram[1]));
         long[] st = DeviceInfo.storage(this);
@@ -908,293 +914,41 @@ public class MainActivity extends Activity {
         ui.section(page, "Экран");
         LinearLayout scr = ui.card(page, 0);
         float[] d = DeviceInfo.display(this);
+        float[] size = DeviceInfo.screenSize(this);
+        if (size != null) infoRow(scr, "Диагональ", DeviceInfo.one(size[0]) + "\u2033",
+                Math.round(size[1]) + " точек на дюйм");
         if (d[0] > 0) infoRow(scr, "Разрешение", Math.round(d[1]) + " × " + Math.round(d[0]));
         infoRow(scr, "Частота обновления", "до " + DeviceInfo.hz(d[2]), "Сейчас " + DeviceInfo.hz(d[3]));
-    }
+        String[] hdr = DeviceInfo.hdr(this);
+        if (hdr != null) infoRow(scr, "HDR", hdr[0], hdr[1]);
 
-    // ---- since the last charge ----------------------------------------------------------------
-
-    private void loadBattery() {
-        if (batteryReady || batteryLoading) return;
-        batteryLoading = true;
-        background(() -> {
-            try {
-                battery = BatteryLog.report(this);
-            } catch (Exception e) {
-                battery = null;
-            }
-            batteryReady = true;
-            batteryLoading = false;
-        });
-    }
-
-    /** The value on the «Батарея» rows: «Заряжается», or the level. */
-    private String batteryValue() {
-        BatteryLog.Report r = battery;
-        if (!batteryReady || r == null) return "";
-        return r.chargingNow ? "Заряжается" : r.level + "\u00A0%";
-    }
-
-    private int chartGreen() {
-        return ui.dark ? 0xFF3DD68C : 0xFF1FA463;
-    }
-
-    /** Minutes as shown, so "on" and "off" add up to the total on screen. */
-    private static long floorMin(long ms) {
-        return Math.max(0, ms) / 60_000L * 60_000L;
-    }
-
-    private boolean batteryAllApps;
-
-    private void renderBattery() {
-        loadBattery();
-        if (!batteryReady) return; // a few milliseconds; render() runs again when it's ready
-        BatteryLog.Report r = battery;
-        if (r == null || r.samples.isEmpty()) {
-            ui.footnote(page, "Данных пока нет – запись началась только что.");
-            return;
-        }
-        long now = System.currentTimeMillis();
-        boolean usage = r.screenOnMs >= 0;
-        boolean ran = r.batteryMs >= 5 * 60_000L;           // a run on battery to talk about
-        boolean chart = r.chart.size() >= 2 && now - r.chartStart >= 10 * 60_000L;
-        float rate = r.rate();
-        int green = chartGreen();
-        int red = ui.dark ? 0xFFF28B82 : 0xFFD93025;
-        long left = !r.chargingNow && rate > 0 ? (long) (r.level / rate * 3_600_000L) : 0;
-        SimpleDateFormat hm = new SimpleDateFormat("HH:mm", RU);
-
-        // One card, after Samsung's «Since last charge»: the level and what's next on one line,
-        // where the count starts from, the chart, then where the charge went.
-        LinearLayout top = ui.card(page, 0);
-        top.setPadding(ui.dp(18), ui.dp(16), ui.dp(18), ui.dp(12));
-
-        LinearLayout head = ui.row();
-        head.setGravity(Gravity.BOTTOM);
-        int lvlColor = r.chargingNow ? green : r.level <= 15 ? red : ui.heading;
-        head.addView(ui.label(r.level + "\u00A0%", 34, lvlColor, true));
-        head.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        LinearLayout st = ui.row();
-        String status = null;
-        int stColor = ui.sub;
-        if (r.chargingNow) {
-            ImageView bolt = new ImageView(this);
-            bolt.setImageResource(Res.drawable(this, "ic_bolt"));
-            bolt.setColorFilter(green);
-            st.addView(bolt, new LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)) {{ rightMargin = ui.dp(3); }});
-            stColor = green;
-            status = r.level >= 100 || r.chargeDone ? "Зарядка завершена"
-                    : r.toFullMs > 0 ? "полная через " + BatteryLog.about(r.toFullMs) : "Заряжается";
-        } else if (left > 0) {
-            status = "осталось " + BatteryLog.about(left);
-        }
-        if (status != null) {
-            st.addView(ui.label(status, 15, stColor, false));
-            head.addView(st, new LinearLayout.LayoutParams(-2, -2) {{ bottomMargin = ui.dp(7); }});
-        }
-        top.addView(head);
-
-        String meta;
-        if (r.chargingNow) meta = "Подключён в " + hm.format(new Date(r.plugT)) + " при " + r.plugLevel + "\u00A0%";
-        else if (r.sinceFirst) meta = "Данные с " + hm.format(new Date(r.start));
-        else meta = "Последняя зарядка – до " + r.startLevel + "\u00A0%, " + BatteryLog.dur(now - r.start) + " назад";
-        top.addView(ui.label(meta, 13, ui.sub, false));
-        if (rate > 0) {
-            top.addView(ui.label("Полного заряда хватит на " + BatteryLog.about((long) (100 / rate * 3_600_000L)), 13, ui.sub, false), Ui.matchWrap(ui.dp(2)));
-        }
-        if (chart) {
-            long fc = r.chargingNow ? r.toFullMs : left;
-            top.addView(new BatteryChart(ui, r, green, fc), Ui.matchWrap(ui.dp(10)));
-        }
-
-        // Where the charge went.
-        List<BatteryLog.App> apps = null;
-        if (ran) {
-            if (r.chargingNow) top.addView(ui.label("До зарядки", 13, ui.sub, false), Ui.matchWrap(ui.dp(12)));
-            LinearLayout nums = ui.row();
-            nums.setGravity(Gravity.TOP);
-            addStat(nums, "Потрачено", r.usedPct + "\u00A0%", 0.8f);
-            if (usage) {
-                long on = floorMin(r.screenOnMs), total = floorMin(r.batteryMs);
-                addStat(nums, "Экран включён", BatteryLog.dur(on), 1.1f);
-                addStat(nums, "Выключен", BatteryLog.dur(Math.max(0, total - on)), 1.1f);
-            } else {
-                addStat(nums, "От батареи", BatteryLog.dur(r.batteryMs), 2.2f);
-            }
-            top.addView(nums, Ui.matchWrap(ui.dp(r.chargingNow ? 6 : 14)));
-            if (usage) apps = r.apps;
-        } else if (usage && r.todayScreenMs >= 0) {
-            LinearLayout nums = ui.row();
-            addStat(nums, "Экран сегодня", BatteryLog.dur(floorMin(r.todayScreenMs)), 1);
-            top.addView(nums, Ui.matchWrap(ui.dp(14)));
-            apps = r.todayApps;
-        }
-        if (apps != null && !apps.isEmpty()) {
-            int limit = batteryAllApps ? 10 : 3;
-            appRows(top, apps, limit);
-            if (apps.size() > 3) {
-                TextView more = ui.medium(batteryAllApps ? "Свернуть" : "Все приложения", 15, ui.accent);
-                more.setGravity(Gravity.CENTER);
-                more.setPadding(0, ui.dp(12), 0, ui.dp(6));
-                more.setOnClickListener(v -> {
-                    batteryAllApps = !batteryAllApps;
-                    render();
-                });
-                top.addView(more, Ui.matchWrap(ui.dp(2)));
+        List<DeviceInfo.Cam> cams = DeviceInfo.camerasCached(this);
+        if (!cams.isEmpty()) {
+            ui.section(page, "Камеры");
+            LinearLayout cc = ui.card(page, 0);
+            int back = 0;
+            for (DeviceInfo.Cam c : cams) if (!c.front) back++;
+            for (DeviceInfo.Cam c : cams) {
+                List<String> sub = new ArrayList<>();
+                if (c.f > 0) sub.add("f/" + DeviceInfo.one(c.f));
+                if (c.mm > 0) sub.add(c.mm + "\u00A0мм");
+                infoRow(cc, DeviceInfo.camName(c, back), c.mp + "\u00A0Мп",
+                        sub.isEmpty() ? null : TextUtils.join(" · ", sub));
             }
         }
-        if (!usage) {
-            TextView ask = ui.medium("Показать экран и приложения", 15, ui.accent);
-            ask.setGravity(Gravity.CENTER);
-            ask.setPadding(0, ui.dp(14), 0, ui.dp(6));
-            ask.setOnClickListener(v -> explainUsageAccess());
-            top.addView(ask, Ui.matchWrap(ui.dp(4)));
-        }
 
-        // Screen time by day: there from the first minute, unlike the charge history.
-        if (usage && r.dayScreen != null) {
-            ui.section(page, "По дням");
-            LinearLayout days = ui.card(page, 0);
-            days.setPadding(ui.dp(18), ui.dp(16), ui.dp(18), ui.dp(12));
-            TextView dd = ui.label("", 13, ui.sub, false);
-            days.addView(dd);
-            LinearLayout top2 = ui.row();
-            top2.setGravity(Gravity.TOP);
-            LinearLayout c1 = ui.column(), c2 = ui.column();
-            c1.addView(ui.label("Экран", 12, ui.sub, false));
-            TextView dv = ui.label("", 24, ui.heading, true);
-            dv.setSingleLine(true);
-            c1.addView(dv, Ui.matchWrap(ui.dp(2)));
-            c2.addView(ui.label("Потрачено", 12, ui.sub, false));
-            TextView du = ui.label("", 24, ui.heading, true);
-            du.setSingleLine(true);
-            c2.addView(du, Ui.matchWrap(ui.dp(2)));
-            top2.addView(c1, new LinearLayout.LayoutParams(0, -2, 1.4f));
-            top2.addView(c2, new LinearLayout.LayoutParams(0, -2, 1));
-            days.addView(top2, Ui.matchWrap(ui.dp(8)));
-            TextView cmp = ui.medium("", 13, 0);
-            cmp.setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4));
-            days.addView(cmp, new LinearLayout.LayoutParams(-2, -2) {{ topMargin = ui.dp(6); }});
-            long[] dms = r.dayScreen, dst = r.dayStart;
-            LinearLayout detail = ui.column();
-            DayChart[] chartRef = new DayChart[1];
-            SimpleDateFormat dayName = new SimpleDateFormat("EEEE, d MMMM", RU);
-            DayChart.OnPick pick = d -> {
-                dd.setText(d == dms.length - 1 ? "Сегодня" : d == dms.length - 2 ? "Вчера"
-                        : capitalize(dayName.format(new Date(dst[d]))));
-                dv.setText(BatteryLog.dur(floorMin(dms[d])));
-                du.setText(r.dayUsed[d] >= 0 ? r.dayUsed[d] + "\u00A0%" : "–");
-                du.setTextColor(r.dayUsed[d] >= 0 ? ui.heading : ui.sub);
-                long avg = chartRef[0] != null ? chartRef[0].average() : 0;
-                long diff = floorMin(dms[d]) - floorMin(avg);
-                boolean today = d == dms.length - 1;
-                if (avg > 0 && Math.abs(diff) >= 10 * 60_000L && !(today && diff < 0)) {
-                    boolean more = diff > 0;
-                    int col = more ? (ui.dark ? 0xFFFFB74D : 0xFFE37400) : green;
-                    cmp.setText((more ? "+" : "\u2212") + BatteryLog.dur(Math.abs(diff)) + " к обычному");
-                    cmp.setTextColor(col);
-                    cmp.setBackground(Ui.rounded((col & 0x00FFFFFF) | 0x26000000, ui.dp(12)));
-                    cmp.setVisibility(View.VISIBLE);
-                } else {
-                    cmp.setVisibility(View.GONE);
-                }
-                detail.removeAllViews();
-                LinearLayout nums = ui.row();
-                nums.setGravity(Gravity.TOP);
-                if (r.dayUsed[d] >= 0) addStat(nums, "Зарядки", String.valueOf(r.dayCharges[d]), 1);
-                if (avg > 0) addStat(nums, "Экран в среднем", BatteryLog.dur(floorMin(avg)), 1.6f);
-                if (nums.getChildCount() > 0) detail.addView(nums, Ui.matchWrap(ui.dp(6)));
-                List<BatteryLog.App> da = r.dayApps.get(d);
-                if (!da.isEmpty()) appRows(detail, da, 3);
-            };
-            DayChart dcView = new DayChart(ui, dms, dst, r.dayUsed, pick);
-            chartRef[0] = dcView;
-            days.addView(dcView, Ui.matchWrap(ui.dp(10)));
-            days.addView(detail, Ui.matchWrap(0));
-            pick.picked(dms.length - 1);
-        }
-    }
-
-    /** Apps by time on screen, each with a thin bar against the top one, as on vivo's battery page. */
-    private void appRows(LinearLayout card, List<BatteryLog.App> list, int limit) {
-        android.content.pm.PackageManager pm = getPackageManager();
-        long max = list.get(0).ms;
-        int shown = 0;
-        for (BatteryLog.App a : list) {
-            if (shown >= limit) break;
-            String label;
-            Drawable icon;
-            try {
-                label = pm.getApplicationLabel(pm.getApplicationInfo(a.pkg, 0)).toString();
-                icon = pm.getApplicationIcon(a.pkg);
-            } catch (Exception e) {
-                continue;
-            }
-            shown++;
-            LinearLayout row = ui.row();
-            row.setPadding(0, ui.dp(shown == 1 ? 14 : 8), 0, ui.dp(8));
-            ImageView iv = new ImageView(this);
-            iv.setImageDrawable(new Ui.AppIcon(icon));
-            row.addView(iv, new LinearLayout.LayoutParams(ui.dp(34), ui.dp(34)) {{ rightMargin = ui.dp(14); }});
-            LinearLayout col = ui.column();
-            LinearLayout line = ui.row();
-            TextView name = ui.label(label, 16, ui.text, false);
-            name.setSingleLine(true);
-            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            line.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
-            line.addView(ui.label(BatteryLog.dur(a.ms), 14, ui.sub, false), new LinearLayout.LayoutParams(-2, -2) {{ leftMargin = ui.dp(10); }});
-            col.addView(line);
-            col.addView(meter(a.ms / (float) max), new LinearLayout.LayoutParams(-1, ui.dp(4)) {{ topMargin = ui.dp(7); }});
-            row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
-            card.addView(row, Ui.matchWrap(0));
-        }
-    }
-
-    /** A thin rounded bar filled to a share. */
-    private View meter(float share) {
-        LinearLayout bar = new LinearLayout(this);
-        android.graphics.drawable.GradientDrawable track = new android.graphics.drawable.GradientDrawable();
-        track.setColor(ui.dark ? 0x1FFFFFFF : 0x12000000);
-        track.setCornerRadius(ui.dp(2));
-        bar.setBackground(track);
-        bar.setClipToOutline(true);
-        View fill = new View(this);
-        android.graphics.drawable.GradientDrawable f = new android.graphics.drawable.GradientDrawable();
-        f.setColor(ui.accent);
-        f.setCornerRadius(ui.dp(2));
-        fill.setBackground(f);
-        int w = Math.max(2, Math.min(100, Math.round(share * 100)));
-        bar.addView(fill, new LinearLayout.LayoutParams(0, -1, w));
-        if (w < 100) bar.addView(new View(this), new LinearLayout.LayoutParams(0, -1, 100 - w));
-        return bar;
-    }
-
-    /** A number with a small caption above it, added to a row. */
-    private TextView addStat(LinearLayout row, String caption, String value, float weight) {
-        LinearLayout l = ui.column();
-        l.addView(ui.label(caption, 12, ui.sub, false));
-        TextView v = ui.label(value, 17, ui.heading, true);
-        l.addView(v, Ui.matchWrap(ui.dp(2)));
-        row.addView(l, new LinearLayout.LayoutParams(0, -2, weight));
-        return v;
-    }
-
-    private void explainUsageAccess() {
-        guide("Доступ к истории использования",
-                "Откроются настройки Android. Включите там Origin Toolbox – так будет видно, когда "
-                        + "работал экран и какие приложения были открыты. Данные не покидают телефон.",
-                "Открыть", () -> {
-                    if (!BatteryLog.openUsageAccess(this)) toast("Не удалось открыть настройки");
-                });
-    }
-
-    private int bandColor(int band) {
-        switch (band) {
-            case 0: return ui.dark ? 0xFF81C995 : 0xFF1E8E3E;
-            case 2: return ui.amber;
-            case 3: return ui.dark ? 0xFFF28B82 : 0xFFD93025;
-            default: return ui.value;
-        }
+        ui.section(page, "Связь и датчики");
+        LinearLayout net = ui.card(page, 0);
+        String wifi = DeviceInfo.wifi(this);
+        if (wifi != null) infoRow(net, "Wi\u2011Fi", wifi);
+        String sims = DeviceInfo.sims(this);
+        if (sims != null) infoRow(net, "Слоты SIM", sims);
+        if (DeviceInfo.has(this, PackageManager.FEATURE_NFC)) infoRow(net, "NFC", "Есть");
+        if (DeviceInfo.has(this, PackageManager.FEATURE_CONSUMER_IR)) infoRow(net, "Инфракрасный порт", "Есть", "Пульт для техники");
+        if (DeviceInfo.has(this, "android.hardware.uwb")) infoRow(net, "UWB", "Есть");
+        boolean finger = DeviceInfo.has(this, PackageManager.FEATURE_FINGERPRINT);
+        boolean face = DeviceInfo.has(this, PackageManager.FEATURE_FACE);
+        if (finger || face) infoRow(net, "Разблокировка", finger && face ? "Отпечаток и лицо" : finger ? "Отпечаток" : "Лицо");
     }
 
     private void infoRow(LinearLayout card, String title, String value) {

@@ -103,7 +103,14 @@ public class PowerCameraActivity extends Activity {
             // The launcher entry resumes the camera as the user left it; the STILL_IMAGE action
             // goes through an extra trampoline activity on vivo.
             cam = getPackageManager().getLaunchIntentForPackage(PowerCamera.CAMERA_PKG);
-            if (cam == null) cam = new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA);
+            if (cam == null) {
+                cam = new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA);
+            } else {
+                // A photo opened from the camera's thumbnail (vivo Gallery) sits on top of the
+                // viewfinder in the camera's task. Clear it, so the press always lands in the
+                // viewfinder; SINGLE_TOP keeps the running camera instead of restarting it.
+                cam.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            }
         }
         cam.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         Intent own = new Intent(cam).setPackage(PowerCamera.CAMERA_PKG);

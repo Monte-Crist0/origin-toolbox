@@ -4,4 +4,6 @@
     <string name="cts_short">Circle to Search</string>
     <string name="power_camera">Кнопка питания (Origin Toolbox)</string>
     <string name="cts_long">Открыть Circle to Search</string>
+    <string name="hold_name">Origin Toolbox: удержание</string>
+    <string name="hold_about">Удержание кнопки питания или полоски внизу открывает Gemini или Circle to Search вместо ассистента vivo. Служба узнаёт только, что открылось окно ассистента vivo и что экрана коснулись, без места касания. Содержимое экрана она не читает.</string>
 </resources>

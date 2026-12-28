@@ -14,14 +14,19 @@ final class Checks {
     static final int JOB_POWER = 3;
     /** A network came up while ad blocking is on (see AdBlock.checkNetwork). */
     static final int JOB_DNS = 4;
-    /** Every 15 minutes: one battery reading for "С последней зарядки" (see BatteryLog). */
-    static final int JOB_BATTERY = 5;
-    /**
-     * Runs while the phone is on the charger: Android starts it when the charger goes in and stops
-     * it when it comes out, which gives both moments exactly (apps don't get the plug broadcasts
-     * in the background). Costs nothing on battery: it can't run there.
-     */
-    static final int JOB_CHARGE = 6;
+    /** Battery logging of 4.4-4.6, removed in 4.7. The jobs were persisted, so cancel them. */
+    private static final int[] OLD_JOBS = {5, 6};
+
+    /** True if the job is one of the removed ones; it is cancelled then. */
+    static boolean dropOldJob(Context c, int id) {
+        for (int old : OLD_JOBS) {
+            if (id == old) {
+                c.getSystemService(JobScheduler.class).cancel(id);
+                return true;
+            }
+        }
+        return false;
+    }
 
     private Checks() {}
 
@@ -55,24 +60,9 @@ final class Checks {
                     .setPersisted(true)
                     .build());
         }
-        // The shortest period Android allows; the job only reads the battery broadcast.
-        if (js.getPendingJob(JOB_BATTERY) == null) {
-            js.schedule(new JobInfo.Builder(JOB_BATTERY, job)
-                    .setPeriodic(15 * 60_000L)
-                    .setPersisted(true)
-                    .build());
-        }
-        if (js.getPendingJob(JOB_CHARGE) == null) watchCharging(c);
+        for (int id : OLD_JOBS) js.cancel(id);
         watchPowerSwitch(c);
         AdBlock.watch(c);
-    }
-
-    static void watchCharging(Context c) {
-        c.getSystemService(JobScheduler.class).schedule(
-                new JobInfo.Builder(JOB_CHARGE, new ComponentName(c, CheckJob.class))
-                        .setRequiresCharging(true)
-                        .setPersisted(true)
-                        .build());
     }
 
     /**

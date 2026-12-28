@@ -36,6 +36,19 @@ final class Cts {
 
     /** @return null on success, else a short explanation for the user */
     static String trigger(Context context) {
+        Bundle args = new Bundle();
+        args.putInt("omni.entry_point", 1);
+        return show(args);
+    }
+
+    /** Opens the assistant itself (Gemini), the way holding the power button does on Pixel. */
+    static String openAssistant() {
+        Bundle args = new Bundle();
+        args.putInt("invocation_type", 6); // power button long press
+        return show(args);
+    }
+
+    private static String show(Bundle args) {
         Parcel data = null;
         Parcel reply = null;
         try {
@@ -47,9 +60,7 @@ final class Cts {
                 return "Служба ассистента недоступна.";
             }
 
-            Bundle args = new Bundle();
             args.putLong("invocation_time_ms", SystemClock.elapsedRealtime());
-            args.putInt("omni.entry_point", 1);
 
             data = Parcel.obtain();
             reply = Parcel.obtain();

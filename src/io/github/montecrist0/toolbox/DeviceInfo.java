@@ -3,11 +3,7 @@ package io.github.montecrist0.toolbox;
 import android.app.ActivityManager;
 import android.app.usage.StorageStatsManager;
 import android.content.Context;
-import android.content.Intent;
-import android.content.IntentFilter;
-import android.content.SharedPreferences;
 import android.hardware.display.DisplayManager;
-import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Environment;
 import android.os.StatFs;
@@ -25,58 +21,11 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
-/**
- * "О телефоне": what Android tells any app without special permissions. The battery values come
- * from the system's battery broadcast (the cycle count is there since Android 14).
- */
+/** "О телефоне": what Android tells any app without special permissions. */
 final class DeviceInfo {
     private DeviceInfo() {}
-
-    static final class Battery {
-        int cycles = -1;      // -1: the phone doesn't report it
-        int level = -1;
-        int health;
-        int status;
-        float tempC = Float.NaN;
-        float volts = Float.NaN;
-    }
-
-    static Battery battery(Context c) {
-        Battery b = new Battery();
-        Intent i = c.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-        if (i == null) return b;
-        int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
-        int scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
-        if (level >= 0 && scale > 0) b.level = Math.round(level * 100f / scale);
-        if (Build.VERSION.SDK_INT >= 34) b.cycles = i.getIntExtra(BatteryManager.EXTRA_CYCLE_COUNT, -1);
-        b.health = i.getIntExtra(BatteryManager.EXTRA_HEALTH, 0);
-        b.status = i.getIntExtra(BatteryManager.EXTRA_STATUS, 0);
-        int t = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
-        if (t != Integer.MIN_VALUE) b.tempC = t / 10f;
-        int mv = i.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1);
-        if (mv > 0) b.volts = mv > 100 ? mv / 1000f : mv;
-        return b;
-    }
-
-    static String health(int h) {
-        switch (h) {
-            case BatteryManager.BATTERY_HEALTH_GOOD: return "Хорошее";
-            case BatteryManager.BATTERY_HEALTH_OVERHEAT: return "Перегрев";
-            case BatteryManager.BATTERY_HEALTH_DEAD: return "Изношен";
-            case BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE: return "Перенапряжение";
-            case BatteryManager.BATTERY_HEALTH_COLD: return "Переохлаждён";
-            default: return "Неизвестно";
-        }
-    }
-
-    static String status(int s) {
-        switch (s) {
-            case BatteryManager.BATTERY_STATUS_CHARGING: return "заряжается";
-            case BatteryManager.BATTERY_STATUS_FULL: return "заряжен";
-            default: return null;
-        }
-    }
 
     /** {total, available} bytes of RAM. */
     static long[] ram(Context c) {
@@ -144,97 +93,6 @@ final class DeviceInfo {
 
     static String one(float f) {
         return String.format(Locale.forLanguageTag("ru"), "%.1f", f);
-    }
-
-    // ---- battery capacity and wear ------------------------------------------------------------
-
-    /** Design capacity in mAh from Android's power profile (what the phone maker put there), or 0. */
-    static int designMah(Context c) {
-        try {
-            Class<?> k = Class.forName("com.android.internal.os.PowerProfile");
-            Object pp = k.getConstructor(Context.class).newInstance(c);
-            double v = (double) k.getMethod("getBatteryCapacity").invoke(pp);
-            return v > 500 ? (int) Math.round(v) : 0;
-        } catch (Throwable t) {
-            return 0;
-        }
-    }
-
-    /**
-     * Today's full capacity in mAh, estimated from the charge counter and the level, or 0. One
-     * reading jitters by a few percent, so the last readings are kept and their median is used.
-     */
-    static int fullMah(Context c, Battery b) {
-        SharedPreferences p = c.getSharedPreferences("battery", Context.MODE_PRIVATE);
-        try {
-            BatteryManager bm = c.getSystemService(BatteryManager.class);
-            int uah = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
-            if (uah > 0 && b.level >= 50) { // below half the integer level makes it jump
-                int est = Math.round(uah / 1000f / (b.level / 100f));
-                String old = p.getString("full", "");
-                String last = p.getString("last", "");
-                String key = b.level + ":" + uah;
-                if (!key.equals(last) && est > 500) {
-                    String all = (old.isEmpty() ? "" : old + ",") + est;
-                    String[] parts = all.split(",");
-                    if (parts.length > 15) all = all.substring(all.indexOf(',') + 1);
-                    p.edit().putString("full", all).putString("last", key).apply();
-                }
-            }
-        } catch (Exception ignored) {
-        }
-        List<Integer> v = new ArrayList<>();
-        for (String s : p.getString("full", "").split(",")) {
-            try { v.add(Integer.parseInt(s.trim())); } catch (Exception ignored) {}
-        }
-        if (v.isEmpty()) return 0;
-        Collections.sort(v);
-        return v.get(v.size() / 2);
-    }
-
-    /**
-     * Health from the estimate at or above this is shown without a number: the estimate is
-     * off by a few percent, so 98 % would claim wear the battery may not have.
-     */
-    static final int WEAR_VISIBLE_PCT = 95;
-
-    /** A grade: the word and the colour band (0 green, 1 neutral, 2 amber, 3 red). */
-    static final class Grade {
-        final String word;
-        final int band;
-
-        Grade(String word, int band) {
-            this.word = word;
-            this.band = band;
-        }
-    }
-
-    /**
-     * By state of health, the percentage shown on screen (already capped at 100). Red starts below
-     * 80%, the replacement point Apple, Google, OPPO/OnePlus and the EU all use.
-     */
-    static Grade gradeByHealth(int pct) {
-        if (pct >= 100) return new Grade("Как новое", 0);
-        if (pct >= 95) return new Grade("Отличное", 0);
-        if (pct >= 90) return new Grade("Хорошее", 0);
-        if (pct >= 85) return new Grade("Среднее", 1);
-        if (pct >= 80) return new Grade("Слабое", 2);
-        if (pct >= 75) return new Grade("Плохое", 3);
-        return new Grade("Пора менять", 3);
-    }
-
-    /**
-     * When the capacity can't be estimated: by cycles, for a cell rated 80% at 1000 cycles (Apple,
-     * Pixel, current silicon-carbon cells; the X300 Ultra is certified for 1200). No red before
-     * the rated point: cycles alone don't prove wear.
-     */
-    static Grade gradeByCycles(int cycles) {
-        if (cycles < 250) return new Grade("Отличное", 0);
-        if (cycles < 500) return new Grade("Хорошее", 0);
-        if (cycles < 750) return new Grade("Среднее", 1);
-        if (cycles < 1000) return new Grade("Слабое", 2);
-        if (cycles < 1250) return new Grade("Плохое", 2);
-        return new Grade("Пора менять", 3);
     }
 
     // ---- device ---------------------------------------------------------------------------------
@@ -336,6 +194,269 @@ final class DeviceInfo {
         String s = String.valueOf(n);
         if (max > 0) s += " · до " + String.format(Locale.forLanguageTag("ru"), "%.1f", max / 1e6) + "\u00A0ГГц";
         return s;
+    }
+
+    /** "6 × 3,6 ГГц + 2 × 4,6 ГГц": the cores grouped by top speed, slowest first; null if unknown. */
+    static String clusters() {
+        java.util.TreeMap<Long, Integer> by = new java.util.TreeMap<>();
+        for (int i = 0; i < 32; i++) {
+            File f = new File("/sys/devices/system/cpu/cpu" + i + "/cpufreq/cpuinfo_max_freq");
+            if (!f.exists()) continue;
+            try (BufferedReader r = new BufferedReader(new FileReader(f))) {
+                long k = Long.parseLong(r.readLine().trim());
+                Integer n = by.get(k);
+                by.put(k, n == null ? 1 : n + 1);
+            } catch (Exception ignored) {
+            }
+        }
+        if (by.size() < 2) return null; // one kind of core: "до N ГГц" already says it
+        StringBuilder b = new StringBuilder();
+        for (java.util.Map.Entry<Long, Integer> e : by.entrySet()) {
+            if (b.length() > 0) b.append(" + ");
+            b.append(e.getValue()).append(" × ")
+                    .append(String.format(Locale.forLanguageTag("ru"), "%.1f", e.getKey() / 1e6)).append("\u00A0ГГц");
+        }
+        return b.toString();
+    }
+
+    /** The graphics chip, as the driver names it ("Adreno (TM) 840" becomes "Adreno 840"). */
+    private static String gpu;
+
+    static String gpu() {
+        if (gpu != null) return gpu.isEmpty() ? null : gpu;
+        String name = "";
+        android.opengl.EGLDisplay d = android.opengl.EGL14.EGL_NO_DISPLAY;
+        android.opengl.EGLContext ctx = android.opengl.EGL14.EGL_NO_CONTEXT;
+        android.opengl.EGLSurface surf = android.opengl.EGL14.EGL_NO_SURFACE;
+        try {
+            d = android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY);
+            int[] v = new int[2];
+            if (android.opengl.EGL14.eglInitialize(d, v, 0, v, 1)) {
+                int[] attrs = {android.opengl.EGL14.EGL_RENDERABLE_TYPE, android.opengl.EGL14.EGL_OPENGL_ES2_BIT,
+                        android.opengl.EGL14.EGL_SURFACE_TYPE, android.opengl.EGL14.EGL_PBUFFER_BIT,
+                        android.opengl.EGL14.EGL_NONE};
+                android.opengl.EGLConfig[] cfg = new android.opengl.EGLConfig[1];
+                int[] num = new int[1];
+                if (android.opengl.EGL14.eglChooseConfig(d, attrs, 0, cfg, 0, 1, num, 0) && num[0] > 0) {
+                    ctx = android.opengl.EGL14.eglCreateContext(d, cfg[0], android.opengl.EGL14.EGL_NO_CONTEXT,
+                            new int[]{android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, android.opengl.EGL14.EGL_NONE}, 0);
+                    surf = android.opengl.EGL14.eglCreatePbufferSurface(d, cfg[0],
+                            new int[]{android.opengl.EGL14.EGL_WIDTH, 1, android.opengl.EGL14.EGL_HEIGHT, 1,
+                                    android.opengl.EGL14.EGL_NONE}, 0);
+                    if (android.opengl.EGL14.eglMakeCurrent(d, surf, surf, ctx)) {
+                        String r = android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_RENDERER);
+                        if (r != null) name = r.replace("(TM)", "").replace("(tm)", "").replaceAll("\\s+", " ").trim();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            try {
+                if (d != android.opengl.EGL14.EGL_NO_DISPLAY) {
+                    android.opengl.EGL14.eglMakeCurrent(d, android.opengl.EGL14.EGL_NO_SURFACE,
+                            android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_CONTEXT);
+                    if (surf != android.opengl.EGL14.EGL_NO_SURFACE) android.opengl.EGL14.eglDestroySurface(d, surf);
+                    if (ctx != android.opengl.EGL14.EGL_NO_CONTEXT) android.opengl.EGL14.eglDestroyContext(d, ctx);
+                    android.opengl.EGL14.eglTerminate(d);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        gpu = name;
+        return name.isEmpty() ? null : name;
+    }
+
+    /** "17.1.15.4": the firmware version from the build name, or the build name itself. */
+    static String firmware() {
+        String v = prop("ro.vivo.product.version");
+        if (v.isEmpty()) v = Build.DISPLAY;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\d+(\\.\\d+){2,}").matcher(v);
+        return m.find() ? m.group() : v;
+    }
+
+    /** "6.12.81": the Linux kernel, without the build tail. */
+    static String kernel() {
+        String k = System.getProperty("os.version", "");
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^\\d+\\.\\d+(\\.\\d+)?").matcher(k);
+        return m.find() ? m.group() : (k.isEmpty() ? null : k);
+    }
+
+    /** {diagonal in inches, pixels per inch} of the built-in screen, or null. */
+    static float[] screenSize(Context c) {
+        try {
+            android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+            Display d = c.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+            d.getRealMetrics(dm);
+            if (dm.xdpi < 50 || dm.ydpi < 50) return null;
+            double w = dm.widthPixels / dm.xdpi, h = dm.heightPixels / dm.ydpi;
+            double diag = Math.sqrt(w * w + h * h);
+            float[] full = display(c);
+            double px = Math.sqrt((double) full[0] * full[0] + (double) full[1] * full[1]);
+            if (diag < 3 || diag > 20) return null;
+            return new float[]{(float) diag, (float) (px / diag)};
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** {headline format, the others or null}: {"Dolby Vision", "HDR10, HDR10+, HLG"}; null without HDR. */
+    @SuppressWarnings("deprecation")
+    static String[] hdr(Context c) {
+        try {
+            Display d = c.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+            Display.HdrCapabilities hc = d.getHdrCapabilities();
+            if (hc == null) return null;
+            Set<Integer> t = new java.util.HashSet<>();
+            for (int x : hc.getSupportedHdrTypes()) t.add(x);
+            List<String> out = new ArrayList<>();
+            // The best one first: it goes on the right, the rest underneath.
+            if (t.contains(Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION)) out.add("Dolby Vision");
+            if (t.contains(Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS)) out.add("HDR10+");
+            if (t.contains(Display.HdrCapabilities.HDR_TYPE_HDR10)) out.add("HDR10");
+            if (t.contains(Display.HdrCapabilities.HDR_TYPE_HLG)) out.add("HLG");
+            if (out.isEmpty()) return null;
+            return new String[]{out.get(0), out.size() > 1
+                    ? android.text.TextUtils.join(", ", out.subList(1, out.size())) : null};
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** "Wi‑Fi 7" and so on, from what the Wi‑Fi chip supports; null if unknown. */
+    static String wifi(Context c) {
+        if (Build.VERSION.SDK_INT < 30) return null;
+        try {
+            android.net.wifi.WifiManager w = c.getApplicationContext().getSystemService(android.net.wifi.WifiManager.class);
+            if (w == null) return null;
+            if (w.isWifiStandardSupported(android.net.wifi.ScanResult.WIFI_STANDARD_11BE)) return "Wi\u2011Fi 7";
+            if (w.isWifiStandardSupported(android.net.wifi.ScanResult.WIFI_STANDARD_11AX))
+                return w.is6GHzBandSupported() ? "Wi\u2011Fi 6E" : "Wi\u2011Fi 6";
+            if (w.isWifiStandardSupported(android.net.wifi.ScanResult.WIFI_STANDARD_11AC)) return "Wi\u2011Fi 5";
+            return "Wi\u2011Fi 4";
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** "2", "2 + eSIM": the SIM slots the phone has; null if unknown. */
+    static String sims(Context c) {
+        try {
+            android.telephony.TelephonyManager tm = c.getSystemService(android.telephony.TelephonyManager.class);
+            if (tm == null) return null;
+            int n = Build.VERSION.SDK_INT >= 30 ? tm.getSupportedModemCount() : tm.getPhoneCount();
+            if (n <= 0) return null;
+            boolean esim = false;
+            try {
+                android.telephony.euicc.EuiccManager em = c.getSystemService(android.telephony.euicc.EuiccManager.class);
+                esim = em != null && em.isEnabled();
+            } catch (Throwable ignored) {
+            }
+            return n + (esim ? " + eSIM" : "");
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    static boolean has(Context c, String feature) {
+        return c.getPackageManager().hasSystemFeature(feature);
+    }
+
+    /** One camera as the box would list it. */
+    static final class Cam {
+        boolean front;
+        int mp;
+        float f;      // aperture, 0 unknown
+        int mm;       // 35 mm equivalent focal length, 0 unknown
+    }
+
+    /** The cameras an app can see, the parts of a multi-camera listed one by one, widest first. */
+    static List<Cam> cameras(Context c) {
+        List<Cam> out = new ArrayList<>();
+        try {
+            android.hardware.camera2.CameraManager cm = c.getSystemService(android.hardware.camera2.CameraManager.class);
+            Set<String> seen = new java.util.HashSet<>();
+            List<String> ids = new ArrayList<>();
+            mainMm = 0;
+            for (String id : cm.getCameraIdList()) {
+                // The first back camera is the one apps open by default: the main one (a
+                // multi-camera reports its main part's focal length).
+                if (mainMm == 0) {
+                    android.hardware.camera2.CameraCharacteristics ch = cm.getCameraCharacteristics(id);
+                    Integer fc = ch.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING);
+                    if (fc != null && fc == android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK) {
+                        mainMm = equivMm(ch);
+                    }
+                }
+                ids.add(id);
+                if (Build.VERSION.SDK_INT >= 28) {
+                    ids.addAll(cm.getCameraCharacteristics(id).getPhysicalCameraIds());
+                }
+            }
+            for (String id : ids) {
+                android.hardware.camera2.CameraCharacteristics ch;
+                try {
+                    ch = cm.getCameraCharacteristics(id);
+                } catch (Exception e) {
+                    continue;
+                }
+                // A logical camera made of others: its parts are listed instead.
+                if (Build.VERSION.SDK_INT >= 28 && !ch.getPhysicalCameraIds().isEmpty()) continue;
+                Integer facing = ch.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING);
+                if (facing == null || facing == android.hardware.camera2.CameraCharacteristics.LENS_FACING_EXTERNAL) continue;
+                android.util.Size px = null;
+                if (Build.VERSION.SDK_INT >= 31) {
+                    px = ch.get(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE_MAXIMUM_RESOLUTION);
+                }
+                if (px == null) px = ch.get(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE);
+                if (px == null) continue;
+                Cam cam = new Cam();
+                cam.front = facing == android.hardware.camera2.CameraCharacteristics.LENS_FACING_FRONT;
+                cam.mp = boxMp(px.getWidth() * (double) px.getHeight() / 1e6);
+                float[] ap = ch.get(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES);
+                if (ap != null && ap.length > 0) cam.f = ap[0];
+                cam.mm = equivMm(ch);
+                String key = cam.front + "/" + cam.mp + "/" + cam.mm;
+                if (cam.mp <= 0 || !seen.add(key)) continue;
+                out.add(cam);
+            }
+        } catch (Throwable ignored) {
+        }
+        Collections.sort(out, (a, b) -> a.front != b.front ? (a.front ? 1 : -1) : Integer.compare(a.mm, b.mm));
+        return out;
+    }
+
+    private static List<Cam> camCache;
+    /** The main camera's 35 mm equivalent focal length, 0 unknown. */
+    private static int mainMm;
+
+    /** Focal length as on a 35 mm camera, from the lens and the sensor size; 0 unknown. */
+    private static int equivMm(android.hardware.camera2.CameraCharacteristics ch) {
+        float[] fl = ch.get(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+        android.util.SizeF sz = ch.get(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+        if (fl == null || fl.length == 0 || sz == null || sz.getWidth() <= 0) return 0;
+        return (int) Math.round(fl[0] * 43.27 / Math.hypot(sz.getWidth(), sz.getHeight()));
+    }
+
+    private static final int[] BOX_MP = {2, 5, 8, 12, 13, 16, 20, 24, 32, 40, 48, 50, 64, 100, 108, 200};
+
+    /** Megapixels as the maker states them: 200.5 is sold as 200, 50.3 as 50. */
+    private static int boxMp(double mp) {
+        for (int b : BOX_MP) if (Math.abs(mp - b) <= b * 0.04) return b;
+        return (int) Math.round(mp);
+    }
+
+    static List<Cam> camerasCached(Context c) {
+        if (camCache == null) camCache = cameras(c);
+        return camCache;
+    }
+
+    /** "Сверхширокая", "Основная", "Телефото" by the equivalent focal length. */
+    static String camName(Cam c, int backCount) {
+        if (c.front) return "Фронтальная";
+        if (c.mm <= 0 || backCount == 1) return "Основная";
+        int main = mainMm > 0 ? mainMm : 24;
+        if (Math.abs(c.mm - main) <= 2) return "Основная";
+        return c.mm < main ? "Сверхширокая" : "Телефото";
     }
 
     static String plural(long n, String one, String few, String many) {
