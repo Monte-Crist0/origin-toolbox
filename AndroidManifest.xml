@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.montecrist0.toolbox"
-    android:versionCode="40"
-    android:versionName="4.8">
+    android:versionCode="41"
+    android:versionName="4.8.1">
 
     <!-- Optional, granted once over adb; enables full auto-repair:
          pm grant io.github.montecrist0.toolbox android.permission.WRITE_SECURE_SETTINGS
@@ -30,6 +30,8 @@
         <package android:name="com.vivo.pay" />
         <!-- Power button hold: tells the assistant's panel from its ordinary screens. -->
         <package android:name="com.vivo.ai.copilot" />
+        <!-- The firmware's stub that can install the assistant back. -->
+        <package android:name="com.vivo.ai.base.copilot" />
         <!-- Ad blocking: vivo's Private DNS page, for phones without the settings permission. -->
         <intent>
             <action android:name="com.vivo.settings.PRIVATE_DNS_SETTINGS" />

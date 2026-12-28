@@ -620,8 +620,13 @@ public class MainActivity extends Activity {
         ui.section(page, "Удержание");
         LinearLayout c = ui.card(page, 0);
         if (vivo == Hold.Vivo.MISSING) {
-            ui.addRow(c, ui.row(null, 0, "Удержание", "Нужен ассистент vivo (BlueLM Copilot), "
-                    + "на этом телефоне его нет", ui.amber, null, false), null);
+            if (getPackageManager().resolveActivity(Hold.vivoInstaller(), 0) == null) {
+                ui.addRow(c, ui.row(null, 0, "Удержание", "Нужен ассистент vivo, "
+                        + "а в этой прошивке его нет", ui.sub, null, false), null);
+            } else {
+                ui.addRow(c, ui.row(null, 0, "Удержание", "Нужен ассистент vivo", ui.amber,
+                        ui.value("Установить", ui.accent), true), v -> explainVivoInstall());
+            }
             return;
         }
         long shown = SystemClock.elapsedRealtime() - resumedAt;
@@ -704,6 +709,22 @@ public class MainActivity extends Activity {
                     Intent i = getPackageManager().getLaunchIntentForPackage(HoldService.VIVO);
                     if (i == null || !Setup.open(this, i)) {
                         toast("Не удалось открыть. Найдите BlueLM Copilot в настройках телефона.");
+                    }
+                });
+    }
+
+    /**
+     * The assistant can be removed, but its APK stays in the firmware. No store offers it; the
+     * firmware's stub opens the system installer for it.
+     */
+    private void explainVivoInstall() {
+        guide("Установите ассистента vivo",
+                "Он уже лежит в прошивке, скачивать ничего не нужно. Нажмите «Установить» и "
+                        + "подтвердите. Потом один раз откройте BlueLM Copilot (蓝心小V), примите "
+                        + "условия и вернитесь сюда.",
+                "Установить", () -> {
+                    if (!Setup.open(this, Hold.vivoInstaller())) {
+                        toast("Не удалось открыть установку");
                     }
                 });
     }

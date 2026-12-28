@@ -65,6 +65,13 @@ final class Hold {
         return Vivo.OK;
     }
 
+    /** Opens the system installer with the assistant's APK from the firmware. */
+    static android.content.Intent vivoInstaller() {
+        return new android.content.Intent("com.vivo.ai.base.copilot.settings.SettingsActivity")
+                .setClassName("com.vivo.ai.base.copilot",
+                        "com.vivo.ai.base.copilot.activity.SettingsSearchActivity");
+    }
+
     /** vivo's own switch for this hold. Off by default for the button, on for the bar. */
     static boolean vivoSwitchOn(Context c, String source) {
         try {
